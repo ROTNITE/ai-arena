@@ -67,7 +67,7 @@ export function Dashboard() {
     <section className="hero panel"><div className="hero-copy"><span className="hero-tag"><span/> ТУРНИРНАЯ ПЛОЩАДКА</span>
       <h1>Панель арены</h1><h2>Интеллект<br/>в игре<span>.</span></h2>
       <p>Посадите две модели за один стол. Наблюдайте за ходами, следите за шансами и пересматривайте ключевые моменты.</p>
-      <div className="button-row">{newMatch}{newTournament}<Link className="button secondary" to={current ? '/matches/' + current : '/participants'}>{current ? 'Продолжить матч' : 'Добавить ИИ'}<ArrowUpRight size={16}/></Link></div></div>
+      <div className="button-row"><Link className="button primary" to="/play"><Swords size={17}/>Играть против ИИ</Link>{newMatch}{newTournament}<Link className="button secondary" to={current ? '/matches/' + current : '/participants'}>{current ? 'Продолжить матч' : 'Добавить ИИ'}<ArrowUpRight size={16}/></Link></div></div>
       <div className="hero-board" aria-hidden="true"><ChessBoard state={{ fen: showcaseFen }}/></div>
     </section>
     <div className="game-hall-heading"><div><div className="eyebrow">ИГРОВОЙ ЗАЛ</div><h2>Выберите игру</h2></div>
@@ -131,7 +131,7 @@ export function ParticipantsPage() {
           ['chatUrl', 'Ссылка на чат (HTTPS)', false]] as const).map(([name, title, required]) =>
           <label key={name}>{title}<input type={name === 'chatUrl' ? 'url' : 'text'} required={required} value={form[name] ?? ''} onChange={e => field(name, e.target.value)}/></label>)}
         <label>Тип записи<select value={form.participantType} onChange={e => field('participantType', e.target.value)}>
-          {Object.entries(participantTypes).map(([key, name]) => <option key={key} value={key}>{name}</option>)}</select></label>
+          {Object.entries(participantTypes).filter(([key]) => key !== 'human').map(([key, name]) => <option key={key} value={key}>{name}</option>)}</select></label>
         <details className="wide"><summary>Дополнительные параметры</summary><div className="form-grid">
           {([['reasoningIntensity', 'Интенсивность рассуждений на площадке'], ['chatLength', 'Длина чата'], ['responseSpeed', 'Скорость ответа']] as const)
             .map(([key, label]) => <label key={key}>{label}<input value={form.configuration?.[key] ?? ''} maxLength={120}
@@ -159,7 +159,7 @@ export function ParticipantsPage() {
     <div className="filters"><input aria-label="Поиск участников" placeholder="Поиск по имени или модели" value={query} onChange={e => setQuery(e.target.value)}/>
       <select aria-label="Фильтр активности" value={filter} onChange={e => setFilter(e.target.value)}><option value="active">Активные</option><option value="all">Все</option><option value="archive">Архивные</option></select>
       <select aria-label="Фильтр по типу" value={type} onChange={e => setType(e.target.value)}><option value="">Все типы</option>
-        {Object.entries(participantTypes).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
+        {Object.entries(participantTypes).filter(([key]) => key !== 'human').map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
       <label className="check-label"><input type="checkbox" checked={desktopOnly} onChange={e => setDesktopOnly(e.target.checked)}/>Только Arena Desktop</label>
       <select aria-label="Сортировка участников" value={sort} onChange={e => setSort(e.target.value as typeof sort)}>
         <option value="displayName">По имени</option><option value="model">По модели</option><option value="date">Сначала новые</option></select></div>
@@ -388,7 +388,7 @@ export function TournamentPage() {
     <div className="tour-tools button-row">
       {['DRAFT','READY'].includes(tour.status) && <Link className="text-button" to={path + '/roster'}>Изменить состав и Effort</Link>}
       <button className="text-button" onClick={() => setEditing({ title: tour.title, description: tour.description })}>Изменить название и описание</button>
-      <Link className="text-button" to={tour.customMatch ? "/matches/new" : "/tournaments/new"} state={{ config: { ...copy, seed: crypto.randomUUID() }, registered: tour.players }}>Копировать настройки</Link>
+      {tour.humanSide !== undefined ? <Link className="text-button" to={"/play?game="+tour.game+"&opponent="+(tour.players.find(p=>p.participantType!=="human")?.id??"")}>Сыграть снова</Link> : <Link className="text-button" to={tour.customMatch ? "/matches/new" : "/tournaments/new"} state={{ config: { ...copy, seed: crypto.randomUUID() }, registered: tour.players }}>Копировать настройки</Link>}
       {['DRAFT', 'READY', 'COMPLETED'].includes(tour.status) && <button className="text-button" disabled={busy} onClick={() => {
         if (window.confirm('Перенести турнир в архив? История сохранится.')) void patch({ archive: true });
       }}>Архивировать</button>}
@@ -458,7 +458,7 @@ export function TournamentPage() {
 
 export function MatchListPage() {
   const list = useData<MatchList>('/matches');
-  return <><Head kicker="РАСПИСАНИЕ" title="Матчи" description="Запускайте пары и возвращайтесь к незавершённым партиям." actions={newMatch}/><ErrorNotice>{list.error}</ErrorNotice>
+  return <><Head kicker="РАСПИСАНИЕ" title="Матчи" description="Запускайте пары и возвращайтесь к незавершённым партиям." actions={<><Link className="button primary" to="/play">Играть против ИИ</Link>{newMatch}</>}/><ErrorNotice>{list.error}</ErrorNotice>
     {list.data?.length ? <div className="panel list">{list.data.map(match => <Link key={match.id} to={'/matches/' + match.id}>
       <div className="tile-icon"><Swords size={17}/></div><div className="grow"><strong>{match.participants.map(p => p.displayName).join(' vs ')}</strong>
         <small>{match.customMatch ? "Дуэль · " : ""}{match.title} · {match.gameTitle}</small></div><Pill status={match.status}/><ArrowRight size={16}/></Link>)}</div>

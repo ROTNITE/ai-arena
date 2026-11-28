@@ -3,6 +3,7 @@ import { Chess, type Square } from 'chess.js';
 import type { GameId } from '../../../../packages/core/src/game.js';
 import { ExtendedBoard, isExtended } from './ExtendedBoard.js';
 import { Piece } from './pieces.js';
+import type { BoardInput } from './human-actions.js';
 
 export const chessColors = { light: '#d9ddca', dark: '#718a66', from: '#a5ac6b', to: '#c8d67f', check: '#c6796b' };
 export type BoardEffect = { sequence: number; actions: unknown[]; actorSeat: 0 | 1; won?: boolean };
@@ -17,7 +18,7 @@ export function fenSquares(fen: string) {
 }
 const coordinates = 'abcdefgh';
 const pieceLabels: Record<string, string> = { p: 'пешка', r: 'ладья', n: 'конь', b: 'слон', q: 'ферзь', k: 'король' };
-export function ChessBoard({ state, flip = false, interactive = false, effect }: { state: Record<string, unknown>; flip?: boolean; interactive?: boolean; effect?: BoardEffect }) {
+export function ChessBoard({ state, flip = false, interactive = false, effect, input }: { state: Record<string, unknown>; flip?: boolean; interactive?: boolean; effect?: BoardEffect; input?: BoardInput }) {
   const [selection, setSelection] = useState('');
   const [focus, setFocus] = useState(56);
   const boardRef = useRef<HTMLDivElement>(null);
@@ -49,15 +50,15 @@ export function ChessBoard({ state, flip = false, interactive = false, effect }:
         '--move-y': (8 - Number(origin[1]) - y) * direction * 111 + '%',
       } as CSSProperties : undefined;
       const cls = ['square', dark ? 'dark-square' : 'light-square', square === last?.from && 'from',
-        square === last?.to && 'to', square === state.checkedKing && 'check', square === selection && 'selected'].filter(Boolean).join(' ');
+        square === last?.to && 'to', square === state.checkedKing && 'check', (input ? input.selected.includes(square) : square === selection) && 'selected', input?.targets.has(square) && 'human-target'].filter(Boolean).join(' ');
       const content = <>{display % 8 === 0 && <span className="rank">{8 - y}</span>}{display >= 56 && <span className="file">{coordinates[x]}</span>}
         {targets?.has(square as Square) && <span className={piece === '.' ? 'move-dot' : 'capture-ring'}/>}
         {(captured || promoted || checked) && <i aria-hidden="true" className={'board-fx ' + (captured ? 'capture-fx' : promoted ? 'crown-fx' : 'check-fx')} key={'impact-'+effect?.sequence}/>}
         {piece !== '.' && <span className={animated ? 'piece-wrap arrived' : 'piece-wrap'} style={offset}
           key={square + piece + (animated ? effect?.sequence : '')}><Piece code={piece}/></span>}</>;
-      return interactive ? <button type="button" key={square} className={cls} aria-label={square + (piece === '.' ? '' : ' · ' + pieceLabels[piece.toLowerCase()])}
-        aria-pressed={selection === square} tabIndex={display === focus ? 0 : -1}
-        onFocus={() => setFocus(display)} onClick={() => setSelection(selection === square ? '' : square)}
+      return (interactive || input) ? <button type="button" key={square} className={cls} aria-label={square + (piece === '.' ? '' : ' · ' + pieceLabels[piece.toLowerCase()])}
+        aria-pressed={input ? input.selected.includes(square) : selection === square} tabIndex={input ? (input.targets.has(square)?0:-1) : display === focus ? 0 : -1}
+        onFocus={() => setFocus(display)} onClick={() => input ? (input.targets.has(square) && input.onCell(square)) : setSelection(selection === square ? '' : square)}
         onKeyDown={event => {
           if (event.key === 'Escape') { setSelection(''); return; }
           const col = display % 8, row = Math.floor(display / 8);
@@ -96,25 +97,28 @@ const actionPositions = (size:number,target:number,board:unknown[]) => {
 };
 const defaultReversi = Array.from({length:64},(_,i)=>[28,35].includes(i)?0:[27,36].includes(i)?1:null);
 type BoardProps = { game: GameId; state: Record<string, unknown>; flip?: boolean; interactive?: boolean;
-  effect?: BoardEffect; previous?: Record<string, unknown> };
-export function Board({ game, state, flip, interactive, effect, previous }: BoardProps) {
-  if (isExtended(game)) return <ExtendedBoard game={game} state={state}/>;
+  effect?: BoardEffect; previous?: Record<string, unknown>; input?: BoardInput };
+export function Board({ game, state, flip, interactive, effect, previous, input }: BoardProps) {
+  if (isExtended(game)) return <ExtendedBoard game={game} state={state} input={input}/>;
   const current = actions(effect);
   const sequence = effect?.sequence;
-  if (game === 'chess') return <ChessBoard state={state} flip={flip} interactive={interactive} effect={effect}/>;
+  if (game === 'chess') return <ChessBoard state={state} flip={flip} interactive={interactive} effect={effect} input={input}/>;
   if (game === 'battleship') {
     const radars = (state.radars ?? [{}, {}]) as Record<string, string>[];
     const shot = current.find(a=>a.type==='fire');
     return <div className="radars" role="group" aria-label="Радары морского боя">{radars.map((radar, side) => <section key={side}>
-      <div className="radar-heading"><span>Радар {side + 1}</span><small>{Object.values(radar).filter(v=>v==='HIT'||v==='SUNK').length} / 20</small></div>
+      <div className="radar-heading"><span>{state.humanSeat===undefined?'Радар '+(side+1):side===state.humanSeat?'Цели соперника':'Ваш флот'}</span><small>{Object.values(radar).filter(v=>v==='HIT'||v==='SUNK').length} / 20</small></div>
       <div className="radar-grid">{Array.from({ length: 100 }, (_, i) => {
         const cell = 'ABCDEFGHIJ'[i % 10] + (Math.floor(i / 10) + 1);
         const active=effect?.actorSeat===side && shot?.cell===cell;
         const status=radar[cell];
-        return <span title={cell + ' ' + (status ?? '')} className={status?.toLowerCase() ?? ''} key={cell}>
+        const key='fire:'+cell, enabled=side===state.humanSeat&&input?.targets.has(key);
+        const fleet=Array.isArray(state.humanFleet)&&side!==state.humanSeat&&(state.humanFleet as string[][]).some(ship=>ship.includes(cell));
+        const RadarCell=enabled?'button':'span';
+        return <RadarCell title={cell + ' ' + (status ?? '')} className={(status?.toLowerCase() ?? '')+(fleet?' own-ship':'')+(enabled?' human-target':'')+(input?.selected.includes(key)&&side===state.humanSeat?' human-selected':'')} key={cell} {...(enabled?{type:'button' as const,'aria-label':'Выстрел '+cell,onClick:()=>input?.onCell(key)}:{})}>
           {status === 'MISS' ? '·' : status === 'HIT' || status === 'SUNK' ? '×' : ''}
           {active && <i key={sequence} className={'board-fx radar-fx shot-' + shot?.outcome?.toLowerCase()} aria-hidden="true"/>}
-        </span>;
+        </RadarCell>;
       })}</div></section>)}</div>;
   }
   if (game === 'durak' || game === 'holdem') {
@@ -122,6 +126,7 @@ export function Board({ game, state, flip, interactive, effect, previous }: Boar
     const table = (state.table ?? []) as { attack: string; defense?: string }[];
     const sizes = (state.handSizes ?? [2, 2]) as number[];
     const stacks = (state.stacks ?? []) as number[];
+    const hand=(seat:number)=>state.humanSeat===seat&&Array.isArray(state.humanHand)?(state.humanHand as string[]).map((code,i)=><Card key={i} code={code}/>):Array.from({length:Math.min(sizes[seat],10)},(_,i)=><Card key={i}/>);
     const lastHand = state.lastHand as { hand: number; showdown?: string[][]; awards: number[] } | undefined;
     const award=current.find(a=>a.type==='AWARD');
     const reveal=new Set(current.filter(a=>a.type==='REVEAL').flatMap(a=>a.cards??[]));
@@ -133,7 +138,7 @@ export function Board({ game, state, flip, interactive, effect, previous }: Boar
     const phase=String(state.street ?? state.phase);
     return <div className={'felt felt-' + game} role="group" aria-label={game === 'holdem' ? 'Покерный стол' : 'Карточный стол'}>
       <div className="felt-top"><span>{game === 'holdem' ? 'Раздача ' + state.hand : 'Кон ' + state.round}</span><span>{translations[phase] ?? phase}</span></div>
-      <div className="card-row hand-back">{Array.from({ length: Math.min(sizes[1], 10) }, (_, i) => <Card key={i}/>)}</div>
+      <div className="card-row hand-back">{hand(1)}</div>
       {game === 'holdem' ? <><p className="pot-label"><i key={bet?'chip'+sequence:'chip'} className={bet?'pot-chip chip-in':'pot-chip'} aria-hidden="true"/>
           Банк <strong>{String(state.pot ?? 0)}</strong></p><div className="card-row community">
           {Array.from({length:5},(_,i)=>board[i] ? <Card key={String(state.hand)+board[i]} code={board[i]}
@@ -145,7 +150,7 @@ export function Board({ game, state, flip, interactive, effect, previous }: Boar
             {d && <Card code={d} animation={defense?.defenseCard===d?'defend-in':undefined}/>}</div>)}
           {(collect||take) && <span className={'card-collect '+(take?'take':'')} key={sequence}>{take?'Взятие':'Отбой'}</span>}
           </div><p>Колода <strong>{String(state.deckSize ?? 0)}</strong> {typeof state.trumpCard === 'string' && <Card code={state.trumpCard}/>}</p></>}
-      <div className="card-row hand-back">{Array.from({ length: Math.min(sizes[0], 10) }, (_, i) => <Card key={i}/>)}</div>
+      <div className="card-row hand-back">{hand(0)}</div>
       {lastHand && <div className={'showdown' + (award ? ' award-in' : '')} key={lastHand.hand}>
         <small>Раздача {lastHand.hand} · выигрыш {lastHand.awards.join(' / ')}</small>
         {lastHand.showdown && <div className="card-row">{lastHand.showdown.map((hand, seat) => <div className="card-pair" key={seat}>
@@ -173,8 +178,10 @@ export function Board({ game, state, flip, interactive, effect, previous }: Boar
       const style={'--fall':(y+1)*139+'%', ...(landed && from ? {
         '--move-x': (coordinates.indexOf(from[0])-x)*139+'%', '--move-y': (height-Number(from[1])-y)*139+'%',
       }: {})} as CSSProperties;
-      return <div title={square} key={index} className={'grid-cell ' + ((x + (height-y-1)) % 2 ? 'alt ' : '') +
-        (state.last === index || state.last === square ? 'last ' : '')+(landed||flipped?'anim-cell':'')}>
+      const key=game==='connect4'?'column:'+(x+1):square;
+      const enabled=input?.targets.has(key), GridCell=enabled?'button':'div';
+      return <GridCell title={square} key={index} className={'grid-cell ' + ((x + (height-y-1)) % 2 ? 'alt ' : '') +
+        (state.last === index || state.last === square ? 'last ' : '')+(landed||flipped?'anim-cell':'')+(enabled?' human-target':'')+(input?.selected.includes(key)?' human-selected':'')} {...(enabled?{type:'button' as const,'aria-label':game==='connect4'?'Столбец '+(x+1):'Клетка '+square,onClick:()=>input?.onCell(key)}:{})}>
         {captured && <i className="board-fx capture-fx" key={'take'+sequence} aria-hidden="true"/>}
         {crowned && <i className="board-fx crown-fx" key={'crown'+sequence} aria-hidden="true"/>}
         {seat !== undefined && seat !== null && <span className={'disc seat-' + seat +
@@ -182,7 +189,7 @@ export function Board({ game, state, flip, interactive, effect, previous }: Boar
           {game === 'tictactoe' ? <svg viewBox="0 0 48 48" aria-label={seat===0?'Крестик':'Нолик'} fill="none" stroke="currentColor" strokeWidth="5" strokeLinecap="round">
             {seat===0?<path pathLength="1" d="M12 12l24 24M36 12L12 36"/>:<circle pathLength="1" cx="24" cy="24" r="16"/>}</svg> :
             typeof value === 'object' && value?.king ? '♛' : ''}</span>}
-      </div>;
+      </GridCell>;
     })}
     {p1 && p2 && <svg key={sequence} aria-hidden="true" className="win-stroke" preserveAspectRatio="none" viewBox={'0 0 '+width+' '+height}>
       <line x1={p1[0]} x2={p2[0]} y1={p1[1]} y2={p2[1]} pathLength="1"/></svg>}

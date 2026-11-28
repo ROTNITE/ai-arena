@@ -1,4 +1,6 @@
 import type { GameId } from '../../../../packages/core/src/game.js';
+import { HumanSvgTargets } from './HumanSvgTargets.js';
+import type { BoardInput } from './human-actions.js';
 const modes=new Set<GameId>(['shogi','xiangqi','tak','blokus','stratego']);
 export const isNextBoard=(game:GameId)=>modes.has(game);
 const titles:Record<string,string>={shogi:'СЁГИ',xiangqi:'СЯНЦИ',tak:'ТАК',blokus:'БЛОКУС DUO',stratego:'СТРАТЕГО'};
@@ -47,4 +49,4 @@ function StrategoBoard({s}:{s:Record<string,unknown>}){const board=array(s.board
  {text(280,545,battle?`Бой: ${rankLabels[battle.attacker]} / ${rankLabels[battle.defender]} · ${battle.outcome==='both'?'оба выбыли':battle.outcome==='attacker'?'атака':'защита'}`:'? — скрытый ранг · точка — фигура ходила',12,C.gold)}
  {text(280,572,`Потери: красные ${array(captured[0]).length}  /  синие ${array(captured[1]).length}`,14,C.muted)}</g>;
 }
-export function NextBoard({game,state}:{game:GameId;state:Record<string,unknown>}){return <svg xmlns="http://www.w3.org/2000/svg" width="560" height="610" viewBox="0 0 560 610" role="img" aria-label={titles[game]} style={{display:'block',width:'100%',height:'auto',maxWidth:620,margin:'auto',borderRadius:15}}><rect width="560" height="610" rx="15" fill={C.bg}/>{text(280,22,titles[game],19,C.gold,800)}{text(280,40,subtitle[game],10,C.muted,650)}{game==='shogi'||game==='xiangqi'?<East game={game} s={state}/>:game==='tak'?<TakBoard s={state}/>:game==='blokus'?<BlokusBoard s={state}/>:<StrategoBoard s={state}/>}</svg>;}
+export function NextBoard({game,state,input}:{game:GameId;state:Record<string,unknown>;input?:BoardInput}){return <svg xmlns="http://www.w3.org/2000/svg" width="560" height="610" viewBox="0 0 560 610" role={input?'group':'img'} aria-label={titles[game]} style={{display:'block',width:'100%',height:'auto',maxWidth:620,margin:'auto',borderRadius:15}}><rect width="560" height="610" rx="15" fill={C.bg}/>{text(280,22,titles[game],19,C.gold,800)}{text(280,40,subtitle[game],10,C.muted,650)}{game==='shogi'||game==='xiangqi'?<East game={game} s={state}/>:game==='tak'?<TakBoard s={state}/>:game==='blokus'?<BlokusBoard s={state}/>:<StrategoBoard s={state}/>}<HumanSvgTargets game={game} state={state} input={input}/></svg>;}

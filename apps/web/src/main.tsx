@@ -6,6 +6,7 @@ import type { Arena } from '../../server/src/services/arena.js';
 import { api, download, useData, type GameInfo } from './api.js';
 import { Dashboard, EditRosterPage, MatchListPage, NewTournament, ParticipantsPage, TournamentList, TournamentPage } from './pages/Manage.js';
 import { MatchPage } from './pages/Match.js';
+import { HumanSetup } from './pages/Human.js';
 import { Empty, ErrorNotice, formats, Head, Loading } from './ui.js';
 import '@fontsource-variable/inter';
 
@@ -16,7 +17,7 @@ import './arena-theme.css';
 
 const navigation = [
   ['/dashboard', 'Панель', LayoutDashboard], ['/participants', 'Участники', Users], ['/tournaments', 'Турниры', Trophy],
-  ['/matches', 'Матчи', Swords], ['/rankings', 'Рейтинги', ChartNoAxesColumnIncreasing], ['/replays', 'Повторы', Film],
+  ['/play', 'Играть против ИИ', Swords], ['/matches', 'Матчи', Swords], ['/rankings', 'Рейтинги', ChartNoAxesColumnIncreasing], ['/replays', 'Повторы', Film],
   ['/settings', 'Настройки', Settings],
 ] as const;
 const ReplayList = lazy(() => import('./pages/Replay.js').then(module => ({ default: module.ReplayList })));
@@ -156,7 +157,7 @@ function App() {
         <Route path="/participants" element={<ParticipantsPage/>}/><Route path="/tournaments" element={<TournamentList/>}/>
         <Route path="/tournaments/new" element={<NewTournament/>}/><Route path="/tournaments/:id" element={<TournamentPage/>}/>
         <Route path="/tournaments/:id/roster" element={<EditRosterPage/>}/>
-        <Route path="/matches" element={<MatchListPage/>}/><Route path="/matches/new" element={<NewTournament key={"custom"+location.search} custom/>}/><Route path="/matches/:id" element={<MatchPage key={location.pathname} sounds={preferences?.sounds}/>}/>
+        <Route path="/play" element={<HumanSetup/>}/><Route path="/matches" element={<MatchListPage/>}/><Route path="/matches/new" element={<NewTournament key={"custom"+location.search} custom/>}/><Route path="/matches/:id" element={<MatchPage key={location.pathname} sounds={preferences?.sounds}/>}/>
         <Route path="/rankings" element={<Rankings/>}/><Route path="/replays" element={<ReplayList/>}/>
         <Route path="/replays/:id" element={<ReplayPage key={location.pathname}/>}/><Route path="/settings" element={<SettingsPage preferences={preferences} update={settings.setData}/>}/>
         <Route path="*" element={<Empty title="Страница не найдена" description="Проверьте ссылку или вернитесь на панель." to="/dashboard" action="Панель"/>}/>
