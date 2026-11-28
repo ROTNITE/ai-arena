@@ -54,14 +54,14 @@ function puzzleBoard(game:GameId,s:Record<string,unknown>) {
     const boards=seq(s.boards),tiles=game==='tiles2048',w=tiles?4:8,h=tiles?4:7,cell=tiles?53:28;
     const tileColors:Record<number,string>={2:'#d8c5a5',4:'#e8ba7a',8:'#db9556',16:'#d87749',32:'#c85a42',64:'#bb4643',128:'#c6a147',256:'#b79534',512:'#a78324',1024:'#8d7224',2048:'#4e9c8c'};
     return <g>{[0,1].map(seat=>{const ox=seat===0?35:305,oy=tiles?186:174,b=boards[seat]??s.initial;const map=tiles?seq(b):[];const sp=b as {player?:number;boxes?:number[];solved?:boolean}|undefined;return <g key={seat} data-seat={seat}>
-      {text(ox+w*cell/2,82,`Модель ${seat===0?'A':'B'}`,20,seat===0?C.teal:C.gold)}
+      {text(ox+w*cell/2,82,s.humanSeat!==undefined?(s.humanSeat===seat?'Ваше поле':'Соперник'):`Модель ${seat===0?'A':'B'}`,20,seat===0?C.teal:C.gold)}
       {text(ox+w*cell/2,110,`Ходы: ${steps[seat]??0} / ${tiles?80:60}${finished[seat]?' · готово':''}`,13,C.muted)}
-      {tiles&&score.length>0&&text(ox+w*cell/2,142,`Очки: ${score[seat]}`,20,C.gold)}
+      {tiles&&score[seat]!=null&&text(ox+w*cell/2,142,`Очки: ${score[seat]}`,20,C.gold)}
       {!tiles&&sp?.solved&&text(ox+w*cell/2,142,'Задача решена',15,C.teal)}
       <rect x={ox-5} y={oy-5} width={w*cell+8} height={h*cell+8} rx={8} fill="#25393d" stroke={s.turn===seat&&!finished[seat]?C.teal:'#46595d'} strokeWidth="2"/>
-      {range(w*h).map(i=>{const x=ox+i%w*cell,y=oy+Math.floor(i/w)*cell,n=number(map[i]);const wall=seq(s.walls).includes(i),goal=seq(s.goals).includes(i),box=sp?.boxes?.includes(i),player=sp?.player===i;return <g key={i} data-cell={i} data-value={tiles?n:player?'player':box?'box':wall?'wall':goal?'goal':''}><rect x={x} y={y} width={cell-2} height={cell-2} rx={4} fill={tiles?(n?(tileColors[n]??'#367b73'):'#30464b'):wall?'#536469':'#b9a17c'}/>{tiles&&n>0?text(x+cell/2,y+cell/2,n,n>999?14:21,n<=4?C.ink:C.ivory):null}{goal&&<circle cx={x+cell/2} cy={y+cell/2} r={6} fill={C.teal}/>} {box&&<rect x={x+4} y={y+4} width={cell-10} height={cell-10} rx={2} fill={C.ink} stroke={C.gold}/>} {player&&<circle cx={x+cell/2} cy={y+cell/2} r={8} fill={C.ivory}/>}</g>;})}
-      {tiles&&boards.length>0&&text(ox+w*cell/2,429,`Макс. плитка: ${Math.max(0,...map.map(number))}`,15,C.muted)}
-      {!tiles&&boards.length>0&&text(ox+w*cell/2,408,`Ящики на цели: ${sp?.boxes?.filter(i=>seq(s.goals).includes(i)).length??0} / ${seq(s.goals).length}`,13,C.muted)}
+      {s.humanSeat!==undefined&&s.humanSeat!==seat?text(ox+w*cell/2,oy+h*cell/2,'Поле скрыто',17,C.muted):range(w*h).map(i=>{const x=ox+i%w*cell,y=oy+Math.floor(i/w)*cell,n=number(map[i]);const wall=seq(s.walls).includes(i),goal=seq(s.goals).includes(i),box=sp?.boxes?.includes(i),player=sp?.player===i;return <g key={i} data-cell={i} data-value={tiles?n:player?'player':box?'box':wall?'wall':goal?'goal':''}><rect x={x} y={y} width={cell-2} height={cell-2} rx={4} fill={tiles?(n?(tileColors[n]??'#367b73'):'#30464b'):wall?'#536469':'#b9a17c'}/>{tiles&&n>0?text(x+cell/2,y+cell/2,n,n>999?14:21,n<=4?C.ink:C.ivory):null}{goal&&<circle cx={x+cell/2} cy={y+cell/2} r={6} fill={C.teal}/>} {box&&<rect x={x+4} y={y+4} width={cell-10} height={cell-10} rx={2} fill={C.ink} stroke={C.gold}/>} {player&&<circle cx={x+cell/2} cy={y+cell/2} r={8} fill={C.ivory}/>}</g>;})}
+      {tiles&&boards.length>0&&(s.humanSeat===undefined||s.humanSeat===seat)&&text(ox+w*cell/2,429,`Макс. плитка: ${Math.max(0,...map.map(number))}`,15,C.muted)}
+      {!tiles&&boards.length>0&&(s.humanSeat===undefined||s.humanSeat===seat)&&text(ox+w*cell/2,408,`Ящики на цели: ${sp?.boxes?.filter(i=>seq(s.goals).includes(i)).length??0} / ${seq(s.goals).length}`,13,C.muted)}
       </g>;})}{text(280,485,boards.length?(finished.every(Boolean)?'Итоговые поля':'Текущие поля · независимая игра'):'Текущие поля недоступны',15,C.muted)}
       {text(280,513,'Состояние соперника не передаётся моделям',13,C.muted)}</g>;
   }

@@ -32,8 +32,15 @@ export function HumanBoard({game,state,flip,effect,previous,legal,selected,selec
       select(options.exact.length===1&&options.targets.size===0?options.exact[0]:undefined);
     },
   }:undefined;
-  return <div className="human-board">
+  return <div className="human-board" tabIndex={game==='tiles2048'||game==='sokoban'?0:undefined} onKeyDown={event=>{
+    if(event.target!==event.currentTarget||!['tiles2048','sokoban'].includes(game))return;
+    const direction=({ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right'} as Record<string,string>)[event.key];
+    if(!direction)return;
+    event.preventDefault();const choice=legal.choices?.find(a=>a&&typeof a==='object'&&'direction' in a&&a.direction===direction);
+    if(choice)select(choice);
+  }}>
     <Board game={game} state={state} flip={flip} effect={effect} previous={previous} input={input}/>
+    {(game==='tiles2048'||game==='sokoban')&&<p className="muted">Нажмите на поле и используйте стрелки или кнопки направления справа.</p>}
     {routes.length>0&&<div className="human-board-actions">
       <small>{prefix.length?(targets.size?'Выберите следующую клетку':exact.length>1?'Уточните вариант хода':'Ход выбран. Подтвердите его справа.'):'Нажмите на подсвеченную клетку, фигуру или край.'}</small>
       {(prefix.length>0||selected!==undefined)&&<button type="button" className="button secondary" onClick={()=>{setPrefix([]);select(undefined);}}>Сбросить выбор</button>}

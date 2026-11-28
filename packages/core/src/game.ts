@@ -51,6 +51,7 @@ interface Definition<S extends GameState, A, C> {
   spectatorView?(state: S): Record<string, unknown>;
   privateView?(state: S, seat: Seat): Record<string, unknown>;
   legal(state: S): Omit<LegalActionSpec, 'schema'>;
+  humanLegal?(state:S): Omit<LegalActionSpec, 'schema'>;
   step(state: S, action: A): S;
   rules(config: C): string;
   events(before: S, after: S): unknown[];
@@ -94,6 +95,10 @@ export function defineGame<S extends GameState, A, C>(definition: Definition<S, 
     getLegalActions(state: GameState, actorId: string): LegalActionSpec {
       if (state.result.status !== 'ongoing' || state.players[state.turn] !== actorId) return { schema: actionSchema, choices: [] };
       return { schema: actionSchema, ...definition.legal(state as S) };
+    },
+    getHumanLegalActions(state:GameState,actorId:string):LegalActionSpec {
+      if(state.result.status!=='ongoing'||state.players[state.turn]!==actorId)return {schema:actionSchema,choices:[]};
+      return {schema:actionSchema,...(definition.humanLegal??definition.legal)(state as S)};
     },
     validateAction(state: GameState, actorId: string, raw: unknown): unknown {
       const action = validate(state as S, actorId, raw);

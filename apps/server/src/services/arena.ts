@@ -342,7 +342,7 @@ export class Arena {
     if (config.humanSide === undefined ? humans.length !== 0 : humans.length !== 1) {
       throw conflict('Человек может участвовать только в отдельной дуэли против модели.', 'HUMAN_PROFILE');
     }
-    if (humans.length && requiresAutomaticOpponent(config.game) && !people.some(automaticProfile)) {
+    if (humans.length && requiresAutomaticOpponent(config.game) && !config.humanRelay && !people.some(automaticProfile)) {
       throw new ArenaError(422, 'HUMAN_PRIVATE_GAME', 'Для этой игры требуется API или Arena Desktop: ручной пакет раскрыл бы данные соперника.');
     }
     if (new Set(people.map(modelIdentity)).size !== people.length) throw conflict('Одну модель можно зарегистрировать только один раз.', 'DUPLICATE_PARTICIPANT');
@@ -377,6 +377,7 @@ export class Arena {
   }
   preview(raw: unknown) {
     const config = this.resolvedConfig(raw);
+    if(config.humanSide!==undefined)throw conflict('Используйте создание личного матча.', 'HUMAN_PROFILE');
     return { config, rounds: this.schedule(config, this.ordered(config, config.entrants)) };
   }
   createTournament(raw: unknown) {
@@ -424,7 +425,7 @@ export class Arena {
       }));
       return this.createDuel({
         title: (input.name + ' vs ' + opponent.displayName).slice(0, 120), game: input.game,
-        customMatch: true, humanSide: input.side, format: 'round_robin', bestOf: input.bestOf,
+        customMatch: true, humanSide: input.side, ...(input.manualRelay&&requiresAutomaticOpponent(input.game)?{humanRelay:true}:{}), format: 'round_robin', bestOf: input.bestOf,
         entrants: [humanId, opponent.id], gameConfig: input.gameConfig, allowExperimental: true,
         efforts: input.effort ? { [opponent.id]: input.effort } : {},
         fairness: { preset: 'SHOWCASE', timingMode: 'OFF', contextMode: 'RESUME_SNAPSHOT', sideSwap: true },
@@ -647,7 +648,7 @@ export class Arena {
     return {
       actor, seat: state.players.indexOf(actor) as 0 | 1, privateState: view.privateStateForActor,
       rules: game.formatPromptRules(config.gameConfig),
-      ...(turn ? { decision: { id: turn.id, revision: turn.revision }, legal: game.getLegalActions(state, actor) } : {}),
+      ...(turn ? { decision: { id: turn.id, revision: turn.revision }, legal: game.getHumanLegalActions(state, actor) } : {}),
     };
   }
   private hiddenHumanSession(row: SRow) {
@@ -804,7 +805,7 @@ export class Arena {
     const config = this.config(this.trow(match.tournament_id));
     if (config.humanSide !== undefined) {
       const actor = this.entrants(match.tournament_id).find(person => person.entrantId === decision.actor);
-      if (actor?.participantType === 'human' || requiresAutomaticOpponent(config.game)) return null;
+      if (actor?.participantType === 'human' || (requiresAutomaticOpponent(config.game)&&!config.humanRelay)) return null;
     }
     return decision;
   }
@@ -965,7 +966,7 @@ export class Arena {
       const previous = this.state(session);
       const at = timestamp();
       const echoedId = readDecisionId(input.rawResponse);
-      if (!origin && config.humanSide !== undefined && requiresAutomaticOpponent(session.game_id)) {
+      if (!origin && config.humanSide !== undefined && !config.humanRelay && requiresAutomaticOpponent(session.game_id)) {
         throw new ArenaError(403, 'HUMAN_PRIVATE_GAME', 'Ход соперника должен поступить через подключённую модель.');
       }
       if (desktop && actor.desktopModelId !== desktop.modelId) throw conflict('Модель Arena Desktop не соответствует участнику этого хода.', 'DESKTOP_BINDING');

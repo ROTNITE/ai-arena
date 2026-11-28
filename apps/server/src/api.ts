@@ -230,7 +230,8 @@ export function createServer(options: { store?: Store; logging?: boolean; static
   });
   app.get(prefix + '/matches/:id/current-decision', (request, reply) => {
     reply.header('Cache-Control', 'no-store');
-    return arena.visibleDecision(key(request));
+    const decision=arena.visibleDecision(key(request));
+    return decision ?? reply.type('application/json').send('null');
   });
   app.post(prefix + '/decisions/:id/human-action', (request, reply) => {
     const body = z.strictObject({ clientRequestId: z.uuid(), expectedRevision: z.number().int().nonnegative(),

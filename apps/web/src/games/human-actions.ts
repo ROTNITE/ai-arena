@@ -50,6 +50,7 @@ export function advanceRoute(routes:RoutedAction[],prefix:string[],key:string):s
 // Merge only the current human's private projection into the public board.
 export function playerBoard(game:GameId,board:Action,seat:0|1,privateState?:Action):Action {
   if(!privateState)return board;
+  board={...board,humanSeat:seat};
   const pair=(value:unknown)=>seat===0?[value,null]:[null,value];
   if(game==='stratego'&&Array.isArray(privateState.ownBoard))return {...board,board:privateState.ownBoard};
   if(game==='tiles2048')return {...board,boards:pair(privateState.board),score:pair(privateState.score)};
