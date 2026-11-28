@@ -94,7 +94,7 @@ export class Autoplay {
       throw new ArenaError(409, 'DESKTOP_MATCH', 'Автоигра доступна только в активном турнире, в незавершённом матче без инцидента.');
     }
     if (match.participants.length !== 2 || match.participants.some(person => person.participantType !== 'human' && !person.desktopModelId && !apiProfile(person))) {
-      throw new ArenaError(422, 'AUTO_MODELS', 'Для автоигры выберите два профиля API или Arena Desktop. Веб-профили используют ручной ввод.');
+      throw new ArenaError(422, 'AUTO_MODELS', 'Для автоигры каждый ИИ должен иметь профиль API или Arena Desktop. Веб-профили используют ручной ввод.');
     }
     if (match.tournament.fairness.timingMode === 'ON') {
       throw new ArenaError(422, 'DESKTOP_TIMER', 'Автоигра не использует операторский таймер. Выберите регламент без ручного таймера.');

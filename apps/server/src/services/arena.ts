@@ -277,7 +277,9 @@ export class Arena {
   }
   private tourSummary(row: TRow) {
     const config = this.config(row);
-    return { id: row.id, ...config, status: row.status, createdAt: row.created_at, finishedAt: row.finished_at,
+    // The series seed determines private decks, codes and puzzle generation.
+    const seed = config.humanSide !== undefined && !['COMPLETED', 'ARCHIVED'].includes(row.status) ? undefined : config.seed;
+    return { id: row.id, ...config, seed, status: row.status, createdAt: row.created_at, finishedAt: row.finished_at,
       ruleset: games[config.game].rulesetVersion, gameTitle: games[config.game].title };
   }
   tournaments() {
@@ -323,9 +325,10 @@ export class Arena {
     const tournament = this.tournament(key);
     if (includePrivate && !tournament.finishedAt) throw conflict('Закрытый экспорт доступен после завершения турнира.');
     const { seed, players, ...details } = tournament;
+    const seedHash = this.config(this.trow(key)).seed;
     const sessions = this.store.all<{ id: string }>(
       'SELECT g.id FROM game_sessions g JOIN matches m ON m.id=g.match_id WHERE m.tournament_id=? ORDER BY g.rowid', key);
-    return { schemaVersion: 1, ...details, seedHash: seed ? hash(seed) : undefined,
+    return { schemaVersion: 1, ...details, seedHash: seedHash ? hash(seedHash) : undefined,
       players: players.map(player => ({ ...publicPlayer(player), entrantId: player.entrantId, seedRank: player.seedRank })),
       games: sessions.map(session => this.replay(session.id)),
       ...(includePrivate ? { private: true, seed, audits: sessions.map(session => this.privateAudit(session.id)) } : {}) };
@@ -378,7 +381,11 @@ export class Arena {
   }
   createTournament(raw: unknown) {
     const key = id();
-    this.store.transaction(() => this.insertTournament(key, this.resolvedConfig(raw)));
+    this.store.transaction(() => {
+      const config = this.resolvedConfig(raw);
+      if (config.humanSide !== undefined) throw conflict('Используйте создание личного матча.', 'HUMAN_PROFILE');
+      this.insertTournament(key, config);
+    });
     return this.tournament(key);
   }
   private insertTournament(key: string, config: TournamentConfig) {
@@ -400,6 +407,7 @@ export class Arena {
   }
   createCustomMatch(raw: unknown) {
     const input = tournamentSchema.parse(raw);
+    if (input.humanSide !== undefined) throw conflict('Используйте создание личного матча.', 'HUMAN_PROFILE');
     const matchId = this.store.transaction(() => this.createDuel({ ...input, customMatch: true, format: 'round_robin', thirdPlace: false }));
     return this.match(matchId);
   }
@@ -794,8 +802,10 @@ export class Arena {
     if (!decision) return null;
     const match = this.mrow(matchId);
     const config = this.config(this.trow(match.tournament_id));
-    if (config.humanSide !== undefined && requiresAutomaticOpponent(config.game) &&
-      this.entrants(match.tournament_id).find(person => person.entrantId === decision.actor)?.participantType !== 'human') return null;
+    if (config.humanSide !== undefined) {
+      const actor = this.entrants(match.tournament_id).find(person => person.entrantId === decision.actor);
+      if (actor?.participantType === 'human' || requiresAutomaticOpponent(config.game)) return null;
+    }
     return decision;
   }
   copyMark(key: string, recovery = false) {
@@ -938,6 +948,8 @@ export class Arena {
       const tour = this.trow(match.tournament_id);
       if (input.matchId && input.matchId !== match.id) throw conflict('Ответ привязан к другому матчу.', 'STALE_DECISION');
       if (input.actor && input.actor !== decision.actor) throw conflict('Ответ привязан к другой стороне.', 'WRONG_ACTOR');
+      const actor = this.entrants(match.tournament_id).find(player => player.entrantId === decision.actor)!;
+      if ((actor.participantType === 'human') !== Boolean(human)) throw conflict('Действие отправлено не за своего игрока.', 'WRONG_ACTOR');
       const prior = this.store.get<{ decision_id: string; outcome: string; raw: string }>(
         'SELECT decision_id,outcome,raw FROM response_attempts WHERE request_id=?', input.clientRequestId);
       if (prior) {
@@ -953,8 +965,6 @@ export class Arena {
       const previous = this.state(session);
       const at = timestamp();
       const echoedId = readDecisionId(input.rawResponse);
-      const actor = this.entrants(match.tournament_id).find(player => player.entrantId === decision.actor)!;
-      if ((actor.participantType === 'human') !== Boolean(human)) throw conflict('Действие отправлено не за своего игрока.', 'WRONG_ACTOR');
       if (!origin && config.humanSide !== undefined && requiresAutomaticOpponent(session.game_id)) {
         throw new ArenaError(403, 'HUMAN_PRIVATE_GAME', 'Ход соперника должен поступить через подключённую модель.');
       }
@@ -1086,6 +1096,7 @@ export class Arena {
     }
   }
   private rate(match: MRow, config: TournamentConfig, outcome: MatchResult) {
+    if (config.humanSide !== undefined) return;
     const players = this.entrants(match.tournament_id);
     const left = players.find(p => p.entrantId === match.a)!;
     const right = players.find(p => p.entrantId === match.b)!;

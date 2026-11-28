@@ -217,7 +217,7 @@ export function MatchPage({ sounds }: { sounds?: boolean }) {
   const [correctionReason, setCorrectionReason] = useState('');
   const [audit, setAudit] = useState<unknown>(null);
   const match = matchData.data;
-  const live = useLiveChance(match?.session ?? undefined);
+  const live = useLiveChance(match?.tournament.humanSide !== undefined ? undefined : match?.session ?? undefined);
   const { runs,desktopEnabled,apiProviders } = useDesktop();
   const run = runs.find(entry=>entry.matchId===id)??null;
   const autoActive = isAutoActive(run);
@@ -266,8 +266,9 @@ export function MatchPage({ sounds }: { sounds?: boolean }) {
   const autoAvailable = !match.incidentPending && match.tournament.status === 'ACTIVE' &&
     ['SCHEDULED', 'IN_PROGRESS', 'PAUSED', 'ABORTED'].includes(match.status) && session?.status !== 'QUARANTINED' &&
     match.tournament.fairness.timingMode === 'OFF';
-  const top = human ? (human.seat === 0 ? 1 : 0) : flip ? 0 : 1;
-  const bottom = human ? human.seat : flip ? 1 : 0;
+  const effectiveFlip = human && session?.game === 'chess' ? (human.seat === 1) !== flip : flip;
+  const top = effectiveFlip ? 0 : 1;
+  const bottom = effectiveFlip ? 1 : 0;
   const dialogue = match.tournament.fairness.speechMode === 'DIALOGUE';
   const lastSay = dialogue ? match.events.at(-1)?.say : undefined;
   const result = session?.result;
@@ -303,7 +304,7 @@ export function MatchPage({ sounds }: { sounds?: boolean }) {
           <div className={'stage-inner game-' + session.game}>
             <PlayerBar match={match} seat={top} chance={probability?.[top]} showChance={showChance} stale={!live.current}/>
             <div className={'spectator-board' + (showChance ? ' has-chance' : '')}><ChanceRail live={live} top={top}/>
-              <Board key={session.id} game={session.game} state={session.spectatorBoard ?? session.board} flip={human ? (human.seat === 1) !== flip : flip} interactive={session.result.status === 'ongoing'}
+              <Board key={session.id} game={session.game} state={session.spectatorBoard ?? session.board} flip={effectiveFlip} interactive={!humanMatch && session.result.status === 'ongoing'}
                 previous={match.events.at(-2)?.board} effect={arrival && { sequence: arrival.sequence,
                   actions: arrival.events, actorSeat: arrival.actor === session.seats[0] ? 0 : 1, won: arrival.result.status === 'win' && arrival.result.reasonCode === 'LINE' }}/>
             </div>
@@ -325,7 +326,7 @@ export function MatchPage({ sounds }: { sounds?: boolean }) {
             }}>{judge ? 'Скрыть закрытые данные' : 'Режим судьи'}</button>}</div>
           {!!judge && <pre className="judge">{JSON.stringify(judge, null, 2)}</pre>}</section>
         <div className="match-side">
-          {human?.decision && human.legal ? <HumanTurn key={human.decision.id} match={match} reload={reload}/> : autoActive ? <div className="panel form"><p>Модель обдумывает ход или готовит следующую партию.</p></div> : humanMatch && !next && requiresAutomaticOpponent(session.game) ? <div className="panel form"><p>Для хода соперника запустите автоигру через подключённую модель.</p></div> : decision ? <Operator key={decision.id} decision={decision} match={match} reload={reload} sounds={sounds}/> : next && ['IN_PROGRESS', 'ABORTED'].includes(match.status)
+          {humanMatch && (match.status === 'PAUSED' || match.tournament.status === 'PAUSED') ? <div className="panel form"><h2>Партия на паузе</h2><p>Продолжите матч, чтобы снова делать ходы.</p></div> : human?.decision && human.legal ? <HumanTurn key={human.decision.id} match={match} reload={reload}/> : autoActive ? <div className="panel form"><p>Модель обдумывает ход или готовит следующую партию.</p></div> : humanMatch && session.result.status === 'ongoing' && !next && requiresAutomaticOpponent(session.game) ? <div className="panel form"><p>Для хода соперника запустите автоигру через подключённую модель.</p></div> : decision ? <Operator key={decision.id} decision={decision} match={match} reload={reload} sounds={sounds}/> : next && ['IN_PROGRESS', 'ABORTED'].includes(match.status)
             ? <section className="panel next-panel"><h2>{match.status === 'ABORTED' ? 'Партия остановлена' : 'Следующая партия'}</h2>
               <button className="button primary" disabled={busy || autoActive || match.tournament.status !== 'ACTIVE'} onClick={() => void command('start')}><Play size={16}/>
                 {match.status === 'ABORTED' ? 'Начать новую попытку' : 'Начать'}</button></section>
@@ -339,14 +340,14 @@ export function MatchPage({ sounds }: { sounds?: boolean }) {
                 try { setAudit(audit ? null : await api('/gamesessions/' + session.id + '/audit')); }
                 catch (err) { setError((err as Error).message); }
               }}>{audit ? 'Скрыть журнал' : 'Открыть журнал'}</button>
-              <button className="text-button" onClick={async () => {
+              {(!humanMatch || session.result.status !== 'ongoing') && <button className="text-button" onClick={async () => {
                 if (!window.confirm('Скачать закрытый аудит? Он содержит полные ответы, пакеты и скрытое состояние.')) return;
                 try {
                   const response = await fetch('/api/v1/gamesessions/' + session.id + '/private-audit', { headers: { 'X-Arena-Judge': 'confirmed' } });
                   if (!response.ok) throw new Error('Закрытый аудит недоступен.');
                   download('arena-private-audit.json', JSON.stringify(await response.json(), null, 2), 'application/json');
                 } catch (err) { setError((err as Error).message); }
-              }}>Скачать закрытый аудит</button></div>
+              }}>Скачать закрытый аудит</button>}</div>
               {!autoActive && ['IN_PROGRESS', 'PAUSED'].includes(match.status) && session.status !== 'QUARANTINED' &&
                 <button className="text-button" disabled={busy} onClick={() => {
                   const reason = window.prompt('Укажите причину остановки. Ходы текущей партии останутся в истории, она не войдёт в счёт.');
