@@ -107,7 +107,7 @@ export function Board({ game, state, flip, interactive, effect, previous, input 
     const radars = (state.radars ?? [{}, {}]) as Record<string, string>[];
     const shot = current.find(a=>a.type==='fire');
     return <div className="radars" role="group" aria-label="Радары морского боя">{radars.map((radar, side) => <section key={side}>
-      <div className="radar-heading"><span>Радар {side + 1}</span><small>{Object.values(radar).filter(v=>v==='HIT'||v==='SUNK').length} / 20</small></div>
+      <div className="radar-heading"><span>{state.humanSeat===undefined?'Радар '+(side+1):side===state.humanSeat?'Цели соперника':'Ваш флот'}</span><small>{Object.values(radar).filter(v=>v==='HIT'||v==='SUNK').length} / 20</small></div>
       <div className="radar-grid">{Array.from({ length: 100 }, (_, i) => {
         const cell = 'ABCDEFGHIJ'[i % 10] + (Math.floor(i / 10) + 1);
         const active=effect?.actorSeat===side && shot?.cell===cell;
