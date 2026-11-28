@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { autoEffort, formatEffort } from '../../../../packages/shared/src/effort.js';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { ArrowDownToLine, ArrowLeft, ArrowLeftRight, Check, ChevronRight, Clipboard, Copy, ExternalLink, History,
   MessageSquare, Pause, Play, Radio, ShieldCheck, Swords } from 'lucide-react';
 import { api, ApiError, download, post, useData, type Decision, type Event, type Match } from '../api.js';
@@ -207,12 +207,14 @@ function Operator({ decision, match, reload, sounds }: { decision: Decision; mat
 
 export function MatchPage({ sounds }: { sounds?: boolean }) {
   const { id } = useParams();
+  const location=useLocation();
   const path = '/matches/' + id;
   const matchData = useData<Match>(path + '?view=spectator');
   const decisionData = useData<Decision | null>(path + '/current-decision');
   const [flip, setFlip] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState((location.state as {autoError?:string}|null)?.autoError??'');
   const [busy, setBusy] = useState(false);
+  const [selectedMove,setSelectedMove]=useState<{decisionId:string;action:unknown}>();
   const [judge, setJudge] = useState<unknown>(null);
   const [correctionReason, setCorrectionReason] = useState('');
   const [audit, setAudit] = useState<unknown>(null);
@@ -255,6 +257,8 @@ export function MatchPage({ sounds }: { sounds?: boolean }) {
   const next = !session || match.status === 'ABORTED' || (session.result.status !== 'ongoing' && match.status === 'IN_PROGRESS');
   const decision = decisionData.data?.revision === session?.revision ? decisionData.data : null;
   const human = match.humanPlay;
+  const selected=selectedMove?.decisionId===human?.decision?.id?selectedMove?.action:undefined;
+  const selectMove=(action:unknown)=>{if(human?.decision)setSelectedMove({decisionId:human.decision.id,action});};
   const humanMatch = match.tournament.humanSide !== undefined;
   const opponents = match.participants.filter(person => person.participantType !== 'human');
   const desktopPair = match.participants.length === 2 && opponents.every(automaticProfile);
@@ -326,7 +330,7 @@ export function MatchPage({ sounds }: { sounds?: boolean }) {
             }}>{judge ? 'Скрыть закрытые данные' : 'Режим судьи'}</button>}</div>
           {!!judge && <pre className="judge">{JSON.stringify(judge, null, 2)}</pre>}</section>
         <div className="match-side">
-          {humanMatch && (match.status === 'PAUSED' || match.tournament.status === 'PAUSED') ? <div className="panel form"><h2>Партия на паузе</h2><p>Продолжите матч, чтобы снова делать ходы.</p></div> : human?.decision && human.legal ? <HumanTurn key={human.decision.id} match={match} reload={reload}/> : autoActive ? <div className="panel form"><p>Модель обдумывает ход или готовит следующую партию.</p></div> : humanMatch && session.result.status === 'ongoing' && !next && requiresAutomaticOpponent(session.game) ? <div className="panel form"><p>Для хода соперника запустите автоигру через подключённую модель.</p></div> : decision ? <Operator key={decision.id} decision={decision} match={match} reload={reload} sounds={sounds}/> : next && ['IN_PROGRESS', 'ABORTED'].includes(match.status)
+          {humanMatch && (match.status === 'PAUSED' || match.tournament.status === 'PAUSED') ? <div className="panel form"><h2>Партия на паузе</h2><p>Продолжите матч, чтобы снова делать ходы.</p></div> : human?.decision && human.legal ? <HumanTurn key={human.decision.id} match={match} reload={reload} selected={selected} onSelect={selectMove}/> : autoActive ? <div className="panel form"><p>Модель обдумывает ход или готовит следующую партию.</p></div> : humanMatch && session.result.status === 'ongoing' && !next && requiresAutomaticOpponent(session.game) ? <div className="panel form"><p>Для хода соперника запустите автоигру через подключённую модель.</p></div> : decision ? <Operator key={decision.id} decision={decision} match={match} reload={reload} sounds={sounds}/> : next && ['IN_PROGRESS', 'ABORTED'].includes(match.status)
             ? <section className="panel next-panel"><h2>{match.status === 'ABORTED' ? 'Партия остановлена' : 'Следующая партия'}</h2>
               <button className="button primary" disabled={busy || autoActive || match.tournament.status !== 'ACTIVE'} onClick={() => void command('start')}><Play size={16}/>
                 {match.status === 'ABORTED' ? 'Начать новую попытку' : 'Начать'}</button></section>
