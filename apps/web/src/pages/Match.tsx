@@ -310,7 +310,7 @@ export function MatchPage({ sounds }: { sounds?: boolean }) {
             <Link className="icon-button ghost" to={'/replays/' + session.id} aria-label="Открыть повтор" title="Открыть повтор"><History size={17}/></Link></div></div>
           <div className={'stage-inner game-' + session.game}>
             <PlayerBar match={match} seat={top} chance={probability?.[top]} showChance={showChance} stale={!live.current}/>
-            <div className={'spectator-board' + (showChance ? ' has-chance' : '')}><ChanceRail live={live} top={top}/>
+            <div className={'spectator-board' + (showChance ? ' has-chance' : '')}>{!humanMatch && <ChanceRail live={live} top={top}/>}
               {human?.decision&&human.legal?<HumanBoard key={human.decision.id} game={session.game} state={playerBoard(session.game,session.board,human.seat,human.privateState)} flip={effectiveFlip} legal={human.legal} selected={selected} select={selectMove} previous={match.events.at(-2)?.board} effect={arrival && { sequence: arrival.sequence, actions: arrival.events, actorSeat: arrival.actor === session.seats[0] ? 0 : 1, won: arrival.result.status === 'win' && arrival.result.reasonCode === 'LINE' }}/>:<Board key={session.id} game={session.game} state={human&&session.result.status==='ongoing'?playerBoard(session.game,session.board,human.seat,human.privateState):session.spectatorBoard ?? session.board} flip={effectiveFlip} interactive={!humanMatch && session.result.status === 'ongoing'}
                 previous={match.events.at(-2)?.board} effect={arrival && { sequence: arrival.sequence,
                   actions: arrival.events, actorSeat: arrival.actor === session.seats[0] ? 0 : 1, won: arrival.result.status === 'win' && arrival.result.reasonCode === 'LINE' }}/>}

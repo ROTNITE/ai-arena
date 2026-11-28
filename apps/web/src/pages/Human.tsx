@@ -4,13 +4,11 @@ import { post, useData, type Match, type GameInfo } from '../api.js';
 import { Head, ErrorNotice, Loading } from '../ui.js';
 import type { Participant, HumanMatchInput } from '../../../../packages/shared/src/index.js';
 import { requiresAutomaticOpponent } from '../../../../packages/shared/src/human-play.js';
-import { automaticProfile, fixedEffort } from '../../../../packages/shared/src/chat-profiles.js';
-import { formatEffort } from '../../../../packages/shared/src/effort.js';
+import { apiProfile, automaticProfile, fixedEffort } from '../../../../packages/shared/src/chat-profiles.js';
+import { autoEffort, effortLabels, formatEffort, type Effort } from '../../../../packages/shared/src/effort.js';
 import { Card } from '../games/Board.js';
 import { HumanForms } from '../games/HumanForms.js';
 import { useDesktop } from '../desktop.js';
-import { apiProfile } from '../../../../packages/shared/src/chat-profiles.js';
-import { autoEffort, effortLabels, type Effort } from '../../../../packages/shared/src/effort.js';
 import { gameIds } from '../../../../packages/core/src/registry.js';
 
 export function HumanSetup() {

@@ -168,7 +168,8 @@ test('Desktop autoplay uses one opponent and allows human to continue after paus
 });
 
 test('private automatic match hides opponent packet, seed, operator, evaluation and private audit',async()=>{
-  const {arena,app,store}=createServer({store:openStore(':memory:')});
+  const store=openStore(':memory:');
+  const {arena,app}=createServer({store});
   try{
     const opponentId=arena.importChatProfiles(['api/openai/gpt-6-sol/medium']).ids[0];
     const match=arena.createHumanMatch({opponentId,game:'battleship',side:0});
