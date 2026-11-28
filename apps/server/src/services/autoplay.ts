@@ -8,7 +8,7 @@ import { Arena, ArenaError } from './arena.js';
 import { reportModel, startDesktopTrace, type TurnTrace } from './desktop-trace.js';
 import { ArenaDesktop, DesktopError, type ChatReceipt, type DesktopChallenge } from '../transport/desktop.js';
 
-type Phase = 'connecting' | 'thinking' | 'retrying' | 'challenge' | 'stopping' | 'paused' | 'completed';
+type Phase = 'connecting' | 'human_turn' | 'thinking' | 'retrying' | 'challenge' | 'stopping' | 'paused' | 'completed';
 export type DesktopRun = {
   matchId: string; phase: Phase; ticks: number; boardTick: number; model?: string;
   challenge?: DesktopChallenge; challengeId?: string; message?: string;
@@ -93,7 +93,7 @@ export class Autoplay {
     if (!allowed.has(match.status) || match.tournament.status !== 'ACTIVE' || match.session?.status === 'QUARANTINED' || match.incidentPending) {
       throw new ArenaError(409, 'DESKTOP_MATCH', 'Автоигра доступна только в активном турнире, в незавершённом матче без инцидента.');
     }
-    if (match.participants.length !== 2 || match.participants.some(person => !person.desktopModelId && !apiProfile(person))) {
+    if (match.participants.length !== 2 || match.participants.some(person => person.participantType !== 'human' && !person.desktopModelId && !apiProfile(person))) {
       throw new ArenaError(422, 'AUTO_MODELS', 'Для автоигры выберите два профиля API или Arena Desktop. Веб-профили используют ручной ввод.');
     }
     if (match.tournament.fairness.timingMode === 'ON') {
@@ -221,6 +221,19 @@ export class Autoplay {
         const decision=this.arena.currentDecision(key);
         if(!decision || match.status!=='IN_PROGRESS' || !match.session) throw new ArenaError(409,'DESKTOP_DECISION','Нет открытого решения для автоигры.');
         const player=match.participants.find(person=>person.entrantId===decision.actor)!;
+        if (player.participantType === 'human') {
+          if (job.state.phase !== 'human_turn' || job.state.revision !== decision.revision) {
+            this.update(job,{phase:'human_turn',model:undefined,transport:undefined,stage:undefined,revision:decision.revision,
+              message:'Ваш ход. Модель ждёт.',boardTick:job.state.boardTick+1});
+          }
+          await wait(250, undefined, {signal});
+          const next = this.arena.match(key,false);
+          if (next.session?.id !== match.session.id || next.session?.revision !== match.session.revision || next.status !== match.status) {
+            this.update(job,{boardTick:job.state.boardTick+1});
+          }
+          match = next;
+          continue;
+        }
         const profile=apiProfile(player);
         if(profile) {
           if(!player.effort||effortKey(player.effort)!==effortKey(profile.effort))

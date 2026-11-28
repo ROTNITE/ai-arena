@@ -181,10 +181,11 @@ export function createServer(options: { store?: Store; logging?: boolean; static
     return reply.type('text/csv; charset=utf-8').send('\uFEFF' + rows.map(row => row.map(csvValue).join(',')).join('\r\n'));
   });
   app.post(prefix + '/matches/custom', (request, reply) => reply.code(201).send(arena.createCustomMatch(request.body)));
+  app.post(prefix + '/matches/human', (request, reply) => reply.code(201).send(arena.createHumanMatch(request.body)));
   app.get(prefix + '/matches', () => arena.matchList());
   app.get(prefix + '/matches/:id', (request, reply) => {
     const spectator = (request.query as { view?: string }).view === 'spectator';
-    if (spectator) reply.header('Cache-Control', 'no-store');
+    reply.header('Cache-Control', 'no-store');
     return arena.match(key(request), true, spectator);
   });
   app.post(prefix + '/matches/:id/auto/start', (request, reply) => {
@@ -227,7 +228,16 @@ export function createServer(options: { store?: Store; logging?: boolean; static
     const { reason } = z.strictObject({ reason: z.string().trim().min(1).max(500) }).parse(request.body);
     return arena.correct(manualMatch(request), reason);
   });
-  app.get(prefix + '/matches/:id/current-decision', request => arena.currentDecision(key(request)));
+  app.get(prefix + '/matches/:id/current-decision', (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    return arena.visibleDecision(key(request));
+  });
+  app.post(prefix + '/decisions/:id/human-action', (request, reply) => {
+    const body = z.strictObject({ clientRequestId: z.uuid(), expectedRevision: z.number().int().nonnegative(),
+      matchId: z.uuid(), action: z.record(z.string(), z.unknown()) }).parse(request.body);
+    const outcome = arena.submitHuman(key(request), body);
+    return reply.code(outcome.accepted ? 200 : outcome.code === 'INTERNAL_ERROR' ? 500 : 422).send(outcome);
+  });
   app.post(prefix + '/decisions/:id/copy-mark', request => {
     const body = z.strictObject({ recovery: z.boolean().default(false) }).parse(request.body ?? {});
     return arena.copyMark(manualDecision(request), body.recovery);
@@ -303,7 +313,7 @@ export function createServer(options: { store?: Store; logging?: boolean; static
     }
   }
   app.addHook('onResponse', async request => {
-    if (!/^\/api\/v1\/decisions\/[a-f0-9-]+\/submit$/.test(request.url)) return;
+    if (!/^\/api\/v1\/decisions\/[a-f0-9-]+\/(submit|human-action)$/.test(request.url)) return;
     const parsed = routeId.safeParse(request.params);
     if (parsed.success) await autoBackup(parsed.data.id);
   });

@@ -6,10 +6,11 @@ import { chessPgn } from '../../../../packages/core/src/games/chess.js';
 import { bracket, roundRobin, standings, swiss, type Slots } from '../../../../packages/core/src/tournament.js';
 import { shuffle } from '../../../../packages/core/src/random.js';
 import { measurementMode, parseResponse, protocolVersion, readDecisionId, renderPrompt } from '../../../../packages/protocol/src/index.js';
-import { autoEffort, effortSchema, participantSchema, tournamentSchema, type Effort, type Participant, type TournamentConfig } from '../../../../packages/shared/src/index.js';
+import { autoEffort, effortSchema, participantSchema, tournamentSchema, humanMatchSchema, type Effort, type Participant, type TournamentConfig } from '../../../../packages/shared/src/index.js';
 import { predefinedCatalog } from './catalog.js';
 import type { PacketKind, TraceInput } from '../../../../packages/shared/src/desktop-trace.js';
-import { apiProfile, chatProfile, chatProviders, effortKey, fixedEffort } from '../../../../packages/shared/src/chat-profiles.js';
+import { requiresAutomaticOpponent } from '../../../../packages/shared/src/human-play.js';
+import { apiProfile, automaticProfile, chatProfile, chatProviders, effortKey, fixedEffort } from '../../../../packages/shared/src/chat-profiles.js';
 import { cleanModelProfile, modelIdentity } from '../../../../packages/shared/src/model.js';
 import { hash, json, timestamp, type Store } from '../db/store.js';
 import { ManualClipboardTransport } from '../transport/index.js';
@@ -113,6 +114,7 @@ export class Arena {
     const representatives = new Map<string, Participant>();
     const priority = (row: Participant) => (row.predefined ? 0 : 4) + Number(cleanModelProfile(row).model === row.model) * 2 + Number(!!row.chatUrl);
     for (const row of this.allParticipants()) {
+      if (row.participantType === 'human') continue;
       const key = modelIdentity(row);
       const previous = representatives.get(key);
       if (!previous || priority(row) > priority(previous)) representatives.set(key, row);
@@ -125,6 +127,7 @@ export class Arena {
       const previous = key ? this.participant(key) : undefined;
       const base = previous ? fromJson<object>(need(this.store.get<{ data: string }>('SELECT data FROM participants WHERE id=?', key!)).data) : {};
       const patch = z.record(z.string(), z.unknown()).parse(raw);
+      if (patch.participantType === 'human' || previous?.participantType === 'human') throw new ArenaError(422, 'HUMAN_PROFILE', 'Профиль человека создаётся только при игре против ИИ.');
       if (Object.hasOwn(patch, 'chatProfileId') || Object.hasOwn(patch, 'desktopModelId') || Object.hasOwn(patch, 'desktopEffort')) throw new ArenaError(422, 'DESKTOP_BINDING', 'Связь с моделью задаётся импортом Arena Desktop.');
       const binding=chatProfile(previous?.chatProfileId);
       const data = cleanModelProfile(participantSchema.parse({ ...base, ...patch,
@@ -332,6 +335,13 @@ export class Arena {
     const config = tournamentSchema.parse(raw);
     games[config.game].parseConfig(config.gameConfig);
     const people = config.entrants.map(key => this.participant(key));
+    const humans = people.filter(person => person.participantType === 'human');
+    if (config.humanSide === undefined ? humans.length !== 0 : humans.length !== 1) {
+      throw conflict('Человек может участвовать только в отдельной дуэли против модели.', 'HUMAN_PROFILE');
+    }
+    if (humans.length && requiresAutomaticOpponent(config.game) && !people.some(automaticProfile)) {
+      throw new ArenaError(422, 'HUMAN_PRIVATE_GAME', 'Для этой игры требуется API или Arena Desktop: ручной пакет раскрыл бы данные соперника.');
+    }
     if (new Set(people.map(modelIdentity)).size !== people.length) throw conflict('Одну модель можно зарегистрировать только один раз.', 'DUPLICATE_PARTICIPANT');
     if (config.thirdPlace && (config.format !== 'single_elimination' || people.length < 4)) {
       throw new ArenaError(422, 'THIRD_PLACE_UNAVAILABLE', 'Для матча за третье место нужны как минимум четыре участника олимпийской сетки.');
@@ -376,19 +386,41 @@ export class Arena {
     this.saveRoster(key, config);
     this.audit('tournament', key, 'CREATED', config);
   }
+  private createDuel(raw: unknown) {
+    const key = id();
+    const config = this.resolvedConfig(raw);
+    this.insertTournament(key, config);
+    this.prepare(key, this.trow(key));
+    this.store.run("UPDATE tournaments SET status='ACTIVE' WHERE id=?", key);
+    this.audit('tournament', key, 'STARTED', { seed: config.seed });
+    const matches = this.matches(key);
+    if (matches.length !== 1) throw new Error('Custom match must have exactly one pairing');
+    this.startMatchInTransaction(matches[0].id);
+    return matches[0].id;
+  }
   createCustomMatch(raw: unknown) {
     const input = tournamentSchema.parse(raw);
-    const key = id();
+    const matchId = this.store.transaction(() => this.createDuel({ ...input, customMatch: true, format: 'round_robin', thirdPlace: false }));
+    return this.match(matchId);
+  }
+  createHumanMatch(raw: unknown) {
+    const input = humanMatchSchema.parse(raw);
     const matchId = this.store.transaction(() => {
-      const config = this.resolvedConfig({ ...input, customMatch: true, format: 'round_robin', thirdPlace: false });
-      this.insertTournament(key, config);
-      this.prepare(key, this.trow(key));
-      this.store.run("UPDATE tournaments SET status='ACTIVE' WHERE id=?", key);
-      this.audit('tournament', key, 'STARTED', { seed: config.seed });
-      const matches = this.matches(key);
-      if (matches.length !== 1) throw new Error('Custom match must have exactly one pairing');
-      this.startMatchInTransaction(matches[0].id);
-      return matches[0].id;
+      const opponent = this.participant(input.opponentId);
+      if (!opponent.active || opponent.demo || opponent.participantType === 'human') {
+        throw new ArenaError(422, 'HUMAN_OPPONENT', 'Выберите активную реальную модель.');
+      }
+      const existing = this.allParticipants().find(person => person.participantType === 'human' && person.displayName === input.name);
+      const humanId = existing?.id ?? this.writeParticipant(participantSchema.parse({
+        displayName: input.name, provider: 'Human', participantType: 'human', color: '#38bdf8',
+      }));
+      return this.createDuel({
+        title: (input.name + ' vs ' + opponent.displayName).slice(0, 120), game: input.game,
+        customMatch: true, humanSide: input.side, format: 'round_robin', bestOf: input.bestOf,
+        entrants: [humanId, opponent.id], gameConfig: input.gameConfig, allowExperimental: true,
+        efforts: input.effort ? { [opponent.id]: input.effort } : {},
+        fairness: { preset: 'SHOWCASE', timingMode: 'OFF', contextMode: 'RESUME_SNAPSHOT', sideSwap: true },
+      });
     });
     return this.match(matchId);
   }
@@ -589,14 +621,35 @@ export class Arena {
     const tournament = this.tourSummary(this.trow(match.tournament_id));
     const session = this.latest(key);
     const last = this.store.get<{ type: string }>('SELECT type FROM match_events WHERE match_id=? ORDER BY rowid DESC LIMIT 1', key);
+    const participants = this.entrants(match.tournament_id).filter(p => p.entrantId === match.a || p.entrantId === match.b);
+    const human = participants.find(person => person.participantType === 'human');
+    const humanPlay = human && session && includeEvents ? this.humanView(session, human.entrantId, match.status === 'IN_PROGRESS' && tournament.status === 'ACTIVE') : undefined;
     return { ...this.matchSummary(match), tournament, incidentPending: last?.type === 'OPERATOR_INCIDENT',
-      participants: this.entrants(match.tournament_id).filter(p => p.entrantId === match.a || p.entrantId === match.b),
-      session: session ? this.publicSession(session, spectator) : null, events: session && includeEvents ? this.events(session.id) : [] };
+      participants, humanPlay,
+      session: session ? this.publicSession(session, spectator && !human) : null, events: session && includeEvents ? this.events(session.id) : [] };
+  }
+  private humanView(session: SRow, actor: string, active: boolean) {
+    const state = this.state(session);
+    const game = games[session.game_id];
+    const view = game.getPlayerView(state, actor);
+    const decision = active && session.status === 'IN_PROGRESS' ? this.decision(session.id) : undefined;
+    const turn = decision?.actor === actor ? decision : undefined;
+    const match = this.mrow(session.match_id);
+    const config = this.config(this.trow(match.tournament_id));
+    return {
+      actor, seat: state.players.indexOf(actor) as 0 | 1, privateState: view.privateStateForActor,
+      rules: game.formatPromptRules(config.gameConfig),
+      ...(turn ? { decision: { id: turn.id, revision: turn.revision }, legal: game.getLegalActions(state, actor) } : {}),
+    };
+  }
+  private hiddenHumanSession(row: SRow) {
+    return this.config(this.trow(this.mrow(row.match_id).tournament_id)).humanSide !== undefined &&
+      !['COMPLETED', 'ABORTED'].includes(row.status);
   }
   matchList() {
     return this.store.all<MRow>("SELECT * FROM matches WHERE status<>'BYE' ORDER BY rowid DESC").map(row => {
       const tournament = this.tourSummary(this.trow(row.tournament_id));
-      return { ...this.matchSummary(row), title: tournament.title, game: tournament.game, gameTitle: tournament.gameTitle, customMatch: tournament.customMatch,
+      return { ...this.matchSummary(row), title: tournament.title, game: tournament.game, gameTitle: tournament.gameTitle, customMatch: tournament.customMatch, humanSide: tournament.humanSide,
         participants: this.entrants(row.tournament_id).filter(p => p.entrantId === row.a || p.entrantId === row.b) };
     });
   }
@@ -614,7 +667,10 @@ export class Arena {
       const game = games[config.game];
       const index = (previous?.game_index ?? 0) + 1;
       const seed = hash(json([config.seed, key, index]));
-      const initialSwap = Number.parseInt(hash(json([config.seed, key])).slice(0, 2), 16) % 2;
+      const human = this.entrants(match.tournament_id).find(person => person.participantType === 'human');
+      const initialSwap = human && typeof config.humanSide === 'number'
+        ? Number((match.a === human.entrantId) !== (config.humanSide === 0))
+        : Number.parseInt(hash(json([config.seed, key])).slice(0, 2), 16) % 2;
       const scored = this.store.get<{ count: number }>("SELECT COUNT(*) AS count FROM game_sessions WHERE match_id=? AND status='COMPLETED'", key)!.count;
       const swap = config.fairness.sideSwap || scored >= config.bestOf
         ? (initialSwap + scored) % 2 : initialSwap;
@@ -678,7 +734,7 @@ export class Arena {
       this.matchEvent(key, 'CONTEXT_MODE_CHANGED', { from: 'PERSISTENT_CHAT', to: 'RESUME_SNAPSHOT', revision: decision.revision, bothParticipants: true });
       this.openDecision(session, this.matchConfig(tour, key));
     });
-    return this.currentDecision(key);
+    return this.visibleDecision(key);
   }
   private openDecision(session: SRow, config: TournamentConfig, attempts = 0) {
     const game = games[session.game_id];
@@ -731,6 +787,17 @@ export class Arena {
       previous: previous ? fromJson<Packet>(previous.packet).text : undefined,
       error: latestError?.code, correction: latestError ? 'Код ошибки ' + latestError.code + '. ' + labels[latestError.code] + '\n\n' + packet.text : undefined };
   }
+  // Internal autoplay reads the full decision. The HTTP operator must not
+  // receive the other player's private packet during a human match.
+  visibleDecision(matchId: string) {
+    const decision = this.currentDecision(matchId);
+    if (!decision) return null;
+    const match = this.mrow(matchId);
+    const config = this.config(this.trow(match.tournament_id));
+    if (config.humanSide !== undefined && requiresAutomaticOpponent(config.game) &&
+      this.entrants(match.tournament_id).find(person => person.entrantId === decision.actor)?.participantType !== 'human') return null;
+    return decision;
+  }
   copyMark(key: string, recovery = false) {
     const decision = need(this.store.get<DRow>('SELECT * FROM decisions WHERE id=?', key));
     if (decision.status !== 'OPEN') throw conflict('Пакет устарел.', 'STALE_DECISION');
@@ -749,6 +816,7 @@ export class Arena {
         throw conflict('Корректировка доступна для незавершённой партии с принятым ходом.');
       }
       const config = this.matchConfig(this.trow(match.tournament_id), matchId);
+      if (config.humanSide !== undefined) throw conflict('Корректировка хода недоступна в дуэли человека и модели.');
       const last = this.events(session.id, 1)[0];
       if (last.events.some(event => typeof event === 'object' && event !== null && 'type' in event && event.type === 'OPERATOR_CORRECTION')) {
         throw conflict('Последнее событие уже является корректировкой.');
@@ -790,6 +858,7 @@ export class Arena {
   }
   privateAudit(key: string) {
     const session = this.srow(key);
+    if (this.hiddenHumanSession(session)) throw new ArenaError(403, 'HUMAN_PRIVATE_GAME', 'Закрытый аудит доступен после завершения партии.');
     const summary = this.auditGame(key);
     const attempts = this.store.all(
       'SELECT a.* FROM response_attempts a JOIN decisions d ON d.id=a.decision_id WHERE d.session_id=? ORDER BY a.rowid', key);
@@ -851,11 +920,17 @@ export class Arena {
       'SELECT prompt,answer FROM api_turns WHERE session_id=? AND actor_id=? AND profile_id=? ORDER BY id',
       sessionId,actor,profileId);
   }
+  submitHuman(key: string, input: { clientRequestId: string; expectedRevision: number; matchId: string; action: Record<string, unknown> }) {
+    const rawResponse = 'DECISION_ID: ' + key + '\n' + 'ACTION: ' + JSON.stringify(input.action);
+    if (Buffer.byteLength(rawResponse) > 131072) throw new ArenaError(422, 'SCHEMA_ERROR', 'Слишком большое действие.');
+    return this.submit(key, { clientRequestId: input.clientRequestId, expectedRevision: input.expectedRevision, matchId: input.matchId, rawResponse }, { human: true });
+  }
   submit(key: string, input: { clientRequestId: string; rawResponse: string; expectedRevision: number; actor?: string; matchId?: string;
-    sourceConfirmed?: boolean; chatUsed?: string }, origin?: ({ modelId: string; chatId: string } | { profileId:string; apiModel:string; prompt:string }) &
+    sourceConfirmed?: boolean; chatUsed?: string }, origin?: ({ modelId: string; chatId: string } | { profileId:string; apiModel:string; prompt:string } | { human: true }) &
       { sentKind?: PacketKind; sentHash?: string; onTiming?: (event: TraceInput)=>void }) {
     const desktop=origin && 'modelId' in origin ? origin : undefined;
     const external=origin && 'profileId' in origin ? origin : undefined;
+    const human = origin && 'human' in origin;
     return this.store.transaction(() => {
       const decision = need(this.store.get<DRow>('SELECT * FROM decisions WHERE id=?', key));
       const session = this.srow(decision.session_id);
@@ -879,6 +954,10 @@ export class Arena {
       const at = timestamp();
       const echoedId = readDecisionId(input.rawResponse);
       const actor = this.entrants(match.tournament_id).find(player => player.entrantId === decision.actor)!;
+      if ((actor.participantType === 'human') !== Boolean(human)) throw conflict('Действие отправлено не за своего игрока.', 'WRONG_ACTOR');
+      if (!origin && config.humanSide !== undefined && requiresAutomaticOpponent(session.game_id)) {
+        throw new ArenaError(403, 'HUMAN_PRIVATE_GAME', 'Ход соперника должен поступить через подключённую модель.');
+      }
       if (desktop && actor.desktopModelId !== desktop.modelId) throw conflict('Модель Arena Desktop не соответствует участнику этого хода.', 'DESKTOP_BINDING');
       if(external && (actor.chatProfileId!==external.profileId || apiProfile(actor)?.apiModel!==external.apiModel)) {
         throw conflict('Профиль API не соответствует зарегистрированному участнику.', 'API_BINDING');
@@ -886,7 +965,7 @@ export class Arena {
       const chatUsed = desktop ? 'Arena Desktop / ' + desktop.chatId : external ? actor.platform : input.chatUsed?.trim() || actor.chatUrl || null;
       const sourceConfirmed = !origin && input.sourceConfirmed === true;
       const source = { decisionId: decision.id, echoedId, assignedEntrantId: decision.actor, assignedParticipantId: actor.id,
-        chatUsed, sourceConfirmed, protocolVersion, transport: desktop ? 'arena_desktop' : external ? 'official_chat_api' : 'manual',
+        chatUsed, sourceConfirmed, protocolVersion, transport: human ? 'human' : desktop ? 'arena_desktop' : external ? 'official_chat_api' : 'manual',
         ...(desktop ? { desktopModelId: desktop.modelId, desktopChatId: desktop.chatId, sentPacket: desktop.sentKind, sentPacketSha256: desktop.sentHash } : {}),
         ...(external ? { chatProfileId:external.profileId,apiModel:external.apiModel,effort:actor.effort,sentPacket:external.sentKind,sentPacketSha256:external.sentHash } : {}) };
       const ignore = (code: string) => {
@@ -938,6 +1017,8 @@ export class Arena {
           }
         }
       }
+      // A misclick or invalid form submission must not cause a technical loss for a human.
+      if (human && !state) return ignore(code);
       const remaining = timedOut ? 0 : config.fairness.maxAttemptsPerDecision - decision.attempts - 1;
       const outcome = { accepted: code === 'OK', code, remaining: code === 'OK' ? 0 : remaining, truncated: parsed.ok && parsed.truncated };
       this.store.run('INSERT INTO response_attempts VALUES (?,?,?,?,?,?,?,?,?)',
@@ -1060,7 +1141,7 @@ export class Arena {
   }
   analysisPosition(key: string, revision: number): AnalysisInput | null {
     const row = this.srow(key);
-    if (revision !== row.revision || row.status === 'QUARANTINED' || row.status === 'ABORTED') return null;
+    if (revision !== row.revision || row.status === 'QUARANTINED' || row.status === 'ABORTED' || this.hiddenHumanSession(row)) return null;
     const state = this.state(row);
     const board = games[row.game_id].getPublicState(state);
     const input: AnalysisInput = { game: row.game_id, seats: state.players, board, result: state.result };
@@ -1081,7 +1162,11 @@ export class Arena {
     return input;
   }
   game(key: string) { return this.publicSession(this.srow(key)); }
-  operator(key: string) { return { warning: 'Закрытые данные. Никогда не передавайте в чат.', state: this.state(this.srow(key)) }; }
+  operator(key: string) {
+    const session = this.srow(key);
+    if (this.hiddenHumanSession(session)) throw new ArenaError(403, 'HUMAN_PRIVATE_GAME', 'Закрытое состояние доступно после завершения партии.');
+    return { warning: 'Закрытые данные. Никогда не передавайте в чат.', state: this.state(session) };
+  }
   replayList() {
     const exported = new Set(this.store.all<{ session_id: string }>('SELECT DISTINCT session_id FROM media_artifacts').map(row => row.session_id));
     return this.store.all<SRow>('SELECT * FROM game_sessions ORDER BY rowid DESC').map(session => {
@@ -1102,7 +1187,7 @@ export class Arena {
     // Reconstruct viewer frames from the corresponding historical snapshot, not the final state.
     // The public replay and stored event hashes remain unchanged.
     let spectatorFrames: Record<number, Record<string, unknown>> | undefined;
-    if (spectator && row.status !== 'QUARANTINED' && game.getSpectatorState(this.state(row))) {
+    if (spectator && !this.hiddenHumanSession(row) && row.status !== 'QUARANTINED' && game.getSpectatorState(this.state(row))) {
       spectatorFrames = {};
       for (const snapshot of this.store.all<{ revision: number; state: string; hash: string }>(
         'SELECT revision,state,hash FROM state_snapshots WHERE session_id=? AND revision<=? ORDER BY revision', key, row.revision)) {

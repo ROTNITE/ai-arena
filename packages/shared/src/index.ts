@@ -16,7 +16,7 @@ export const participantSchema = z.strictObject({
   chatProfileId: z.string().trim().min(1).max(160).optional(),
   platform: z.string().trim().max(120).default(''),
   modelFamily: z.string().trim().max(120).default(''),
-  participantType: z.enum(['fixed_model', 'router', 'dynamic']).default('fixed_model'),
+  participantType: z.enum(['fixed_model', 'router', 'dynamic', 'human']).default('fixed_model'),
   configuration: z.strictObject({
     reasoningIntensity: z.string().trim().max(120).optional(),
     chatLength: z.string().trim().max(120).optional(),
@@ -37,6 +37,7 @@ export type ParticipantInput = z.input<typeof participantSchema>;
 export type Participant = z.output<typeof participantSchema> & { id: string; demo?: boolean; predefined?: boolean; createdAt?: string; updatedAt?: string };
 export const tournamentSchema = z.strictObject({
   customMatch: z.literal(true).optional(),
+  humanSide: z.union([z.literal(0), z.literal(1), z.literal('random')]).optional(),
   title: trimmed(120), description: z.string().max(2000).default(''), game: z.enum(gameIds),
   format: z.enum(['single_elimination', 'round_robin', 'swiss']).default('single_elimination'),
   bestOf: z.union([z.literal(1), z.literal(3), z.literal(5)]).default(1),
@@ -46,6 +47,8 @@ export const tournamentSchema = z.strictObject({
   seeding: z.enum(['manual', 'random', 'rating']).default('manual'), seed: z.string().max(128).optional(),
   swissRounds: z.number().int().min(1).max(12).optional(), thirdPlace: z.boolean().default(false),
   gameConfig: z.record(z.string(), z.unknown()).default({}), fairness: fairnessSchema.default(() => fairnessSchema.parse({})),
+}).refine(config => config.humanSide === undefined || (config.customMatch === true && config.fairness.timingMode === 'OFF'), {
+  path: ['humanSide'], message: 'Игра с человеком требует отдельной дуэли без операторского таймера',
 }).refine(config => !config.customMatch || (config.entrants.length === 2 && config.format === 'round_robin' && !config.thirdPlace), {
   path: ['entrants'], message: 'Кастомный матч требует двух участников и круговой серии без дополнительных матчей',
 }).refine(config => Object.keys(config.efforts).every(id => config.entrants.includes(id)), {
@@ -53,3 +56,11 @@ export const tournamentSchema = z.strictObject({
 });
 export type TournamentInput = z.input<typeof tournamentSchema>;
 export type TournamentConfig = z.output<typeof tournamentSchema>;
+
+export const humanMatchSchema = z.strictObject({
+  opponentId: z.uuid(), name: trimmed(80).default('Вы'), game: z.enum(gameIds),
+  side: z.union([z.literal(0), z.literal(1), z.literal('random')]).default('random'),
+  bestOf: z.union([z.literal(1), z.literal(3), z.literal(5)]).default(1),
+  effort: effortSchema.optional(), gameConfig: z.record(z.string(), z.unknown()).default({}),
+});
+export type HumanMatchInput = z.input<typeof humanMatchSchema>;
