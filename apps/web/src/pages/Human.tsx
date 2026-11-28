@@ -42,7 +42,7 @@ export function HumanSetup() {
   const counts={desktop:0,api:0,manual:0};
   for(const person of available)counts[sourceOf(person)]++;
   const preselected = available.find(p => p.id === opponentId);
-  const source=sourceChoice ?? (preselected?sourceOf(preselected):desktopEnabled||counts.desktop?'desktop':apiProviders.length&&counts.api?'api':'manual');
+  const source:OpponentSource=sourceChoice ?? (preselected?sourceOf(preselected):(desktopEnabled||counts.desktop)?'desktop':(apiProviders.length&&counts.api)?'api':'manual');
   const selected=preselected&&sourceOf(preselected)===source?preselected:undefined;
   const privateGame = requiresAutomaticOpponent(game);
   const filtered = available.filter(p => sourceOf(p)===source&&(p.id===opponentId||modelMatches(p,query)))
