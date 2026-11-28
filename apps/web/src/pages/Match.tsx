@@ -289,16 +289,17 @@ export function MatchPage({ sounds }: { sounds?: boolean }) {
       description={match.tournament.gameTitle + '  ·  BO' + match.tournament.bestOf + (session ? '  ·  Партия ' + session.gameIndex : '')}
       actions={<><Pill status={match.status}/>{humanMatch&&['COMPLETED','FORFEITED'].includes(match.status)&&<Link className="button primary" to={'/play?game='+match.tournament.game+'&opponent='+(opponents[0]?.id??'')}>Сыграть снова</Link>}{!autoActive && match.status === 'IN_PROGRESS' && !next &&
         <button className="button secondary" disabled={busy} onClick={() => void command('pause')}><Pause size={16}/>Пауза</button>}
-      {!autoActive && match.status === 'PAUSED' && session?.status !== 'QUARANTINED' && <button className="button secondary" disabled={busy} onClick={() => {
+      {!autoActive && !match.tournament.humanAutomatic && match.status === 'PAUSED' && session?.status !== 'QUARANTINED' && <button className="button secondary" disabled={busy} onClick={() => {
         if (!match.incidentPending) { void command('resume'); return; }
         const reason = window.prompt('Ход останется в истории. Укажите причину возобновления после инцидента.');
         if (reason?.trim()) void command('resume', { reason });
       }}><Play size={16}/>{desktopPair?'Продолжить вручную':'Продолжить'}</button>}</>}/>
     <ErrorNotice>{error || matchData.error || decisionData.error}</ErrorNotice>
+    {match.tournament.humanAutomatic&&!autoActive&&autoAvailable&&<p role="status" className="muted">Матч ожидает запуска автоигры. Запустите или продолжите её в панели подключения модели; ручная подмена хода соперника отключена.</p>}
     {match.tournament.humanRelay&&<p role="status" className="muted">Ручной режим: пакеты соперника могут содержать скрытые данные. Матч вне рейтинга.</p>}
     {session?.status === 'QUARANTINED' && <ErrorNotice>Журнал и снимки партии расходятся. Матч доступен для просмотра. Для продолжения проверьте резервную копию.</ErrorNotice>}
     {(desktopPair || run) && <AutoMatchPanel run={run} available={autoAvailable} busy={busy} requiresApi={requiresApi} connectionReady={connectionReady}
-      usesDesktop={match.participants.some(person=>!!person.desktopModelId)} matchStarted={!!session && ['PAUSED','IN_PROGRESS'].includes(match.status)}
+      human={humanMatch} usesDesktop={match.participants.some(person=>!!person.desktopModelId)} matchStarted={!!session && ['PAUSED','IN_PROGRESS'].includes(match.status)}
       onStart={options => void autoCommand('start',options)} onStop={() => void autoCommand('stop')}/>}
     {(desktopPair || run) && (humanMatch ? <details className="panel form"><summary>Диагностика подключения модели</summary><DesktopTimeline matchId={match.id} run={run} active={autoActive}/></details> : <DesktopTimeline matchId={match.id} run={run} active={autoActive}/>)}
     {desktopPair && match.tournament.fairness.timingMode === 'ON' && <p className="muted">Для автоигры создайте турнир без операторского таймера.</p>}
@@ -333,7 +334,7 @@ export function MatchPage({ sounds }: { sounds?: boolean }) {
             }}>{judge ? 'Скрыть закрытые данные' : 'Режим судьи'}</button>}</div>
           {!!judge && <pre className="judge">{JSON.stringify(judge, null, 2)}</pre>}</section>
         <div className="match-side">
-          {humanMatch && (match.status === 'PAUSED' || match.tournament.status === 'PAUSED') ? <div className="panel form"><h2>Партия на паузе</h2><p>Продолжите матч, чтобы снова делать ходы.</p></div> : human?.decision && human.legal ? <HumanTurn key={human.decision.id} match={match} reload={reload} selected={selected} onSelect={selectMove}/> : autoActive ? <div className="panel form"><p>Модель обдумывает ход или готовит следующую партию.</p></div> : humanMatch && !match.tournament.humanRelay && session.result.status === 'ongoing' && !next && requiresAutomaticOpponent(session.game) ? <div className="panel form"><p>Для хода соперника запустите автоигру через подключённую модель.</p></div> : decision ? <Operator key={decision.id} decision={decision} match={match} reload={reload} sounds={sounds}/> : next && ['IN_PROGRESS', 'ABORTED'].includes(match.status)
+          {humanMatch && (match.status === 'PAUSED' || match.tournament.status === 'PAUSED') ? <div className="panel form"><h2>Партия на паузе</h2><p>Продолжите матч, чтобы снова делать ходы.</p></div> : human?.decision && human.legal ? <HumanTurn key={human.decision.id} match={match} reload={reload} selected={selected} onSelect={selectMove}/> : autoActive ? <div className="panel form"><p>Модель обдумывает ход или готовит следующую партию.</p></div> : humanMatch && session.result.status === 'ongoing' && !next && (match.tournament.humanAutomatic||(!match.tournament.humanRelay&&requiresAutomaticOpponent(session.game))) ? <div className="panel form"><p>Для хода соперника запустите автоигру через подключённую модель.</p></div> : decision ? <Operator key={decision.id} decision={decision} match={match} reload={reload} sounds={sounds}/> : next && ['IN_PROGRESS', 'ABORTED'].includes(match.status)
             ? <section className="panel next-panel"><h2>{match.status === 'ABORTED' ? 'Партия остановлена' : 'Следующая партия'}</h2>
               <button className="button primary" disabled={busy || autoActive || match.tournament.status !== 'ACTIVE'} onClick={() => void command('start')}><Play size={16}/>
                 {match.status === 'ABORTED' ? 'Начать новую попытку' : 'Начать'}</button></section>

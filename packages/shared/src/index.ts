@@ -39,6 +39,7 @@ export const tournamentSchema = z.strictObject({
   customMatch: z.literal(true).optional(),
   humanSide: z.union([z.literal(0), z.literal(1), z.literal('random')]).optional(),
   humanRelay: z.literal(true).optional(),
+  humanAutomatic: z.literal(true).optional(),
   title: trimmed(120), description: z.string().max(2000).default(''), game: z.enum(gameIds),
   format: z.enum(['single_elimination', 'round_robin', 'swiss']).default('single_elimination'),
   bestOf: z.union([z.literal(1), z.literal(3), z.literal(5)]).default(1),
@@ -52,6 +53,8 @@ export const tournamentSchema = z.strictObject({
   path: ['humanSide'], message: 'Игра с человеком требует отдельной дуэли без операторского таймера',
 }).refine(config => !config.humanRelay || config.humanSide !== undefined, {
   path: ['humanRelay'], message: 'Ручная передача скрытых пакетов разрешена только в личной дуэли',
+}).refine(config => !config.humanAutomatic || (config.humanSide !== undefined && !config.humanRelay), {
+  path: ['humanAutomatic'], message: 'Автоматическая личная дуэль не может использовать ручную передачу',
 }).refine(config => !config.customMatch || (config.entrants.length === 2 && config.format === 'round_robin' && !config.thirdPlace), {
   path: ['entrants'], message: 'Кастомный матч требует двух участников и круговой серии без дополнительных матчей',
 }).refine(config => Object.keys(config.efforts).every(id => config.entrants.includes(id)), {
@@ -65,6 +68,6 @@ export const humanMatchSchema = z.strictObject({
   side: z.union([z.literal(0), z.literal(1), z.literal('random')]).default('random'),
   bestOf: z.union([z.literal(1), z.literal(3), z.literal(5)]).default(1),
   effort: effortSchema.optional(), gameConfig: z.record(z.string(), z.unknown()).default({}),
-  manualRelay: z.boolean().default(false),
+  manualRelay: z.boolean().default(false), automatic: z.boolean().default(false),
 });
 export type HumanMatchInput = z.input<typeof humanMatchSchema>;

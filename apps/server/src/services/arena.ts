@@ -342,6 +342,7 @@ export class Arena {
     if (config.humanSide === undefined ? humans.length !== 0 : humans.length !== 1) {
       throw conflict('Человек может участвовать только в отдельной дуэли против модели.', 'HUMAN_PROFILE');
     }
+    if (config.humanAutomatic && !people.some(automaticProfile)) throw new ArenaError(422, 'AUTO_MODELS', 'Для автоматической дуэли выберите синхронизированную модель Arena Desktop или профиль API.');
     if (humans.length && requiresAutomaticOpponent(config.game) && !config.humanRelay && !people.some(automaticProfile)) {
       throw new ArenaError(422, 'HUMAN_PRIVATE_GAME', 'Для этой игры требуется API или Arena Desktop: ручной пакет раскрыл бы данные соперника.');
     }
@@ -425,7 +426,7 @@ export class Arena {
       }));
       return this.createDuel({
         title: (input.name + ' vs ' + opponent.displayName).slice(0, 120), game: input.game,
-        customMatch: true, humanSide: input.side, ...(input.manualRelay&&requiresAutomaticOpponent(input.game)?{humanRelay:true}:{}), format: 'round_robin', bestOf: input.bestOf,
+        customMatch: true, humanSide: input.side, ...(input.automatic?{humanAutomatic:true}:{}), ...(input.manualRelay&&requiresAutomaticOpponent(input.game)?{humanRelay:true}:{}), format: 'round_robin', bestOf: input.bestOf,
         entrants: [humanId, opponent.id], gameConfig: input.gameConfig, allowExperimental: true,
         efforts: input.effort ? { [opponent.id]: input.effort } : {},
         fairness: { preset: 'SHOWCASE', timingMode: 'OFF', contextMode: 'RESUME_SNAPSHOT', sideSwap: true },
@@ -805,7 +806,7 @@ export class Arena {
     const config = this.config(this.trow(match.tournament_id));
     if (config.humanSide !== undefined) {
       const actor = this.entrants(match.tournament_id).find(person => person.entrantId === decision.actor);
-      if (actor?.participantType === 'human' || (requiresAutomaticOpponent(config.game)&&!config.humanRelay)) return null;
+      if (actor?.participantType === 'human' || config.humanAutomatic || (requiresAutomaticOpponent(config.game)&&!config.humanRelay)) return null;
     }
     return decision;
   }
@@ -966,6 +967,7 @@ export class Arena {
       const previous = this.state(session);
       const at = timestamp();
       const echoedId = readDecisionId(input.rawResponse);
+      if (!origin && config.humanAutomatic) throw new ArenaError(403, 'AUTO_MODELS', 'Этот матч создан для автоматической игры. Ход соперника должен поступить через подключённую модель.');
       if (!origin && config.humanSide !== undefined && !config.humanRelay && requiresAutomaticOpponent(session.game_id)) {
         throw new ArenaError(403, 'HUMAN_PRIVATE_GAME', 'Ход соперника должен поступить через подключённую модель.');
       }

@@ -1,5 +1,5 @@
 import { useState, useRef } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { post, useData, type Match, type GameInfo } from '../api.js';
 import { Head, ErrorNotice, Loading } from '../ui.js';
 import type { Participant, HumanMatchInput } from '../../../../packages/shared/src/index.js';
@@ -8,8 +8,13 @@ import { apiProfile, automaticProfile, fixedEffort } from '../../../../packages/
 import { autoEffort, effortLabels, formatEffort, type Effort } from '../../../../packages/shared/src/effort.js';
 import { Card } from '../games/Board.js';
 import { HumanForms } from '../games/HumanForms.js';
-import { useDesktop } from '../desktop.js';
+import { armVerificationSound, DesktopCatalogue, isAutoActive, useDesktop } from '../desktop.js';
+import { modelMatches } from './Roster.js';
 import { gameIds } from '../../../../packages/core/src/registry.js';
+
+type OpponentSource = 'desktop' | 'api' | 'manual';
+const sourceOf = (person:Participant):OpponentSource => person.desktopModelId ? 'desktop' : apiProfile(person) ? 'api' : 'manual';
+const sourceNames:Record<OpponentSource,string>={desktop:'Arena Desktop',api:'Официальный API',manual:'Веб-чат / вручную'};
 
 export function HumanSetup() {
   const games = useData<GameInfo[]>('/games');
@@ -18,8 +23,10 @@ export function HumanSetup() {
   const requested = params.get('game') as HumanMatchInput['game'];
   const [game, setGame] = useState<HumanMatchInput['game']>(gameIds.includes(requested) ? requested : 'chess');
   const [opponentId, setOpponent] = useState(params.get('opponent') ?? '');
+  const [sourceChoice,setSourceChoice]=useState<OpponentSource>();
   const [effort,setEffort]=useState<Effort>(autoEffort);
   const [autoStart,setAutoStart]=useState(true);
+  const [fast,setFast]=useState(false);
   const [consent,setConsent]=useState(false);
   const [agreedDraw,setAgreedDraw]=useState(false);
   const [manualRelay,setManualRelay]=useState(false);
@@ -32,47 +39,75 @@ export function HumanSetup() {
   const [error, setError] = useState('');
   const navigate = useNavigate();
   const available = (people.data ?? []).filter(p => p.active && !p.demo && p.participantType !== 'human');
-  const selected = available.find(p => p.id === opponentId);
+  const counts={desktop:0,api:0,manual:0};
+  for(const person of available)counts[sourceOf(person)]++;
+  const preselected = available.find(p => p.id === opponentId);
+  const source=sourceChoice ?? (preselected?sourceOf(preselected):desktopEnabled||counts.desktop?'desktop':apiProviders.length&&counts.api?'api':'manual');
+  const selected=preselected&&sourceOf(preselected)===source?preselected:undefined;
   const privateGame = requiresAutomaticOpponent(game);
-  const filtered = available.filter(p => p.id === opponentId || [p.displayName,p.model,p.platform].join(' ').toLowerCase().includes(query.toLowerCase()));
+  const filtered = available.filter(p => sourceOf(p)===source&&(p.id===opponentId||modelMatches(p,query)))
+    .sort((a,b)=>a.displayName.localeCompare(b.displayName,'ru')||(a.desktopModelId??a.chatProfileId??a.id).localeCompare(b.desktopModelId??b.chatProfileId??b.id));
   const info = games.data?.find(g => g.id === game);
   const profile=apiProfile(selected);
   const connected=!!selected&&(profile?apiProviders.includes(profile.provider):!!selected.desktopModelId&&desktopEnabled);
-  const activeRuns=runs.filter(r=>!['paused','completed'].includes(r.phase)).length;
-  const startAuto=autoStart&&connected&&activeRuns<maxConcurrent;
-  const relayRequired=privateGame&&!!selected&&!automaticProfile(selected);
+  const activeRuns=runs.filter(isAutoActive).length;
+  // A requested automatic duel must never silently become a manual duel.
+  const startAuto=!!selected&&automaticProfile(selected)&&autoStart;
+  const autoBlock=startAuto&&!connected?(selected?.desktopModelId?'Подключение Arena Desktop не настроено. Запустите AI Arena через scripts/windows-desktop.ps1 с портом клиента.':'Настройте ключ выбранного API-провайдера.')
+    :startAuto&&activeRuns>=maxConcurrent?'Все слоты автоигры заняты. Остановите другой матч или дождитесь его завершения.':'';
+  const relayRequired=privateGame&&!!selected&&!startAuto;
   const allowRelay=relayRequired&&manualRelay;
   const selectedEffort=fixedEffort(selected)??effort;
+  const canStart=!!selected&&!!info&&!busy&&!autoBlock&&(!relayRequired||allowRelay)&&(!startAuto||!profile||consent);
+  function chooseSource(value:OpponentSource) {
+    setSourceChoice(value);setOpponent('');setQuery('');setManualRelay(false);setAutoStart(true);setConsent(false);
+  }
   return <>
-    <Head kicker="ЛИЧНАЯ ДУЭЛЬ" title="Играть против ИИ" description="Выберите любую зарегистрированную модель, игру и сторону. Личные матчи не влияют на Elo моделей."/>
+    <Head kicker="ЛИЧНАЯ ДУЭЛЬ" title="Играть против ИИ" description="Выберите модель, игру и сторону. Arena Desktop сам получает ходы соперника. Личные матчи не влияют на Elo."/>
     <ErrorNotice>{error || games.error || people.error}</ErrorNotice>
+    <DesktopCatalogue onImport={()=>{setSourceChoice('desktop');setQuery('');setAutoStart(true);setManualRelay(false);people.refresh();}}/>
     <form className="panel form" onSubmit={async e => {
-      e.preventDefault(); if (!selected || !info || busy || (relayRequired&&!allowRelay) || (startAuto&&profile&&!consent)) return;
+      e.preventDefault(); if (!canStart || !selected) return;
+      if(startAuto)armVerificationSound();
       setBusy(true); setError('');
       try {
-        const match = await post<Match>('/matches/human', {game, opponentId, name, side: side === 'random' ? side : Number(side), bestOf, effort:selectedEffort, manualRelay:allowRelay, gameConfig:game==='chess'?{agreedDraw}:{}});
+        const match = await post<Match>('/matches/human', {game, opponentId:selected.id, name, side: side === 'random' ? side : Number(side), bestOf, effort:selectedEffort, manualRelay:allowRelay, automatic:startAuto, gameConfig:game==='chess'?{agreedDraw}:{}});
         let autoError='';
-        if(startAuto) { try{await post('/matches/'+match.id+'/auto/start',{parallel:activeRuns>0,apiConsent:profile?true:undefined});}catch(err){autoError=(err as Error).message;} }
+        if(startAuto) { try{await post('/matches/'+match.id+'/auto/start',{profile:fast?'fast':'classic',parallel:activeRuns>0,apiConsent:profile?true:undefined});}catch(err){autoError='Автоигра не запустилась: '+(err as Error).message+' Матч сохранён; повторите запуск в матч-центре.';} }
         navigate('/matches/' + match.id,{state:{autoError}});
       } catch (err) { setError((err as Error).message); } finally {setBusy(false);}
     }}>
+      <div className="human-source">
+        <h2>Источник соперника</h2>
+        <div className="human-source-options" role="group" aria-label="Источник соперника">
+          {(['desktop','api','manual'] as const).map(value=><button type="button" className={'button '+(source===value?'primary':'secondary')} aria-pressed={source===value} key={value} onClick={()=>chooseSource(value)} disabled={busy}>{sourceNames[value]} · {counts[value]}</button>)}
+        </div>
+        {source==='desktop'&&<small>Точные синхронизированные варианты Direct / Text. {desktopEnabled?'Локальный порт настроен; вход и доступность модели проверяются при синхронизации и запуске.':'Подключение не настроено; для автоигры используйте scripts/windows-desktop.ps1.'}</small>}
+        {source==='api'&&<small>Автоматические ходы через настроенный API; запросы могут тарифицироваться отдельно.</small>}
+        {source==='manual'&&<small>Ходы соперника переносятся из веб-чата вручную. Для автоматической игры выберите Arena Desktop или API.</small>}
+        {!people.loading&&counts[source]===0&&<p role="status">{source==='desktop'?'Нет активных синхронизированных моделей. Нажмите «Синхронизировать модели» выше или проверьте архивные записи.':source==='api'?'Нет импортированных API-профилей.':'Нет активных ручных профилей.'} <Link to="/participants">Участники</Link></p>}
+      </div>
       <div className="form-grid">
         <label>Ваше имя<input required maxLength={80} value={name} onChange={e=>setName(e.target.value)}/></label>
         <label>Игра<select value={game} onChange={e=>{setGame(e.target.value as HumanMatchInput['game']);setManualRelay(false);}}>{games.data?.map(g=><option key={g.id} value={g.id}>{g.title}</option>)}</select></label>
         <label>Сторона<select value={side} onChange={e=>setSide(e.target.value as typeof side)}><option value="random">Случайная</option><option value="0">{info?.sides[0] ?? 'Первая'}</option><option value="1">{info?.sides[1] ?? 'Вторая'}</option></select></label>
         <label>Серия<select value={bestOf} onChange={e=>setBestOf(Number(e.target.value) as typeof bestOf)}>{[1,3,5].map(n=><option key={n} value={n}>BO{n}</option>)}</select></label>
-        <label>Поиск модели<input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Название модели"/></label>
-        <label>Соперник<select required value={opponentId} onChange={e=>{setOpponent(e.target.value);setManualRelay(false);}}><option value="">Выберите модель</option>{filtered.map(p=><option key={p.id} value={p.id}>{p.displayName} · {p.platform || p.provider}{fixedEffort(p) ? ' · '+formatEffort(fixedEffort(p)!) : ''}</option>)}</select></label>
+        <label>Поиск модели<input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Название, точный ID или Effort"/></label>
+        <label>Соперник<select aria-label="Соперник" required value={selected?.id??''} onChange={e=>{setOpponent(e.target.value);setManualRelay(false);setConsent(false);setAutoStart(true);setEffort(autoEffort);}}><option value="">Выберите модель</option>{filtered.map(p=><option key={p.id} value={p.id}>{p.displayName} · {p.platform || p.provider}{fixedEffort(p) ? ' · '+formatEffort(fixedEffort(p)!) : ''}{p.desktopModelId?' · '+p.desktopModelId:''}</option>)}</select></label>
         {selected && <label>Effort<select value={selectedEffort.level} disabled={!!fixedEffort(selected)} onChange={e=>setEffort({level:e.target.value as Effort['level']})}>{Object.entries(effortLabels).filter(([level])=>level!=='custom'||selectedEffort.level==='custom').map(([level,label])=><option key={level} value={level}>{label}</option>)}</select></label>}
         {game==='chess' && <label className="check-label"><input type="checkbox" checked={agreedDraw} onChange={e=>setAgreedDraw(e.target.checked)}/>Разрешить предложение ничьей</label>}
       </div>
-      {connected && <label className="check-label"><input type="checkbox" checked={autoStart} onChange={e=>setAutoStart(e.target.checked)}/>Автоматически начать игру модели</label>}
+      {selected?.desktopModelId&&<small className="human-model-id">Точный ID Arena Desktop: <code>{selected.desktopModelId}</code></small>}
+      {selected&&automaticProfile(selected)&&<label className="check-label"><input type="checkbox" checked={autoStart} onChange={e=>{setAutoStart(e.target.checked);setManualRelay(false);setConsent(false);}}/>Автоматически начать игру модели</label>}
+      {startAuto&&<label className="check-label"><input type="checkbox" checked={fast} onChange={e=>setFast(e.target.checked)}/>Оптимизированные пакеты автоигры</label>}
       {startAuto&&profile&&<label className="check-label"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/>Разрешаю запросы через API с отдельным биллингом</label>}
+      {autoBlock&&<ErrorNotice>{autoBlock}</ErrorNotice>}
       {privateGame && <p>Для честной игры со скрытой информацией используйте API или Arena Desktop.</p>}
       {relayRequired && <label className="check-label"><input type="checkbox" checked={manualRelay} onChange={e=>setManualRelay(e.target.checked)}/>Разрешаю ручную передачу закрытого пакета модели. Я могу увидеть карты, кодовые подсказки или другие закрытые сведения соперника; такой матч не подтверждает честное сравнение.</label>}
-      {selected && <p>{automaticProfile(selected) ? (startAuto?'Соперник будет подключён при старте и станет ждать ваши действия.':'Включите автоигру в матч-центре после настройки подключения или освобождения слота.') : 'Ход модели можно получить в её чате через ручной обмен.'}</p>}
+      {selected && <p>{startAuto?'Соперник автоматически отвечает на ваши ходы. Копировать запросы или ответы не требуется.': 'Ход модели можно получить в её чате через ручной обмен.'}</p>}
+      {startAuto&&activeRuns>0&&activeRuns<maxConcurrent&&<small>Автоигра займёт второй свободный слот.</small>}
       {people.loading && <Loading/>}
-      <button className="button primary" disabled={!selected || !info || busy || (relayRequired&&!allowRelay) || (startAuto&&!!profile&&!consent)}>{busy?'Создание…':'Начать игру'}</button>
+      <button className="button primary" disabled={!canStart}>{busy?'Создание…':'Начать игру'}</button>
     </form>
   </>;
 }
