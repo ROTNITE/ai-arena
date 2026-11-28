@@ -67,7 +67,7 @@ export function Dashboard() {
     <section className="hero panel"><div className="hero-copy"><span className="hero-tag"><span/> ТУРНИРНАЯ ПЛОЩАДКА</span>
       <h1>Панель арены</h1><h2>Интеллект<br/>в игре<span>.</span></h2>
       <p>Посадите две модели за один стол. Наблюдайте за ходами, следите за шансами и пересматривайте ключевые моменты.</p>
-      <div className="button-row">{newMatch}{newTournament}<Link className="button secondary" to={current ? '/matches/' + current : '/participants'}>{current ? 'Продолжить матч' : 'Добавить ИИ'}<ArrowUpRight size={16}/></Link></div></div>
+      <div className="button-row"><Link className="button primary" to="/play"><Swords size={17}/>Играть против ИИ</Link>{newMatch}{newTournament}<Link className="button secondary" to={current ? '/matches/' + current : '/participants'}>{current ? 'Продолжить матч' : 'Добавить ИИ'}<ArrowUpRight size={16}/></Link></div></div>
       <div className="hero-board" aria-hidden="true"><ChessBoard state={{ fen: showcaseFen }}/></div>
     </section>
     <div className="game-hall-heading"><div><div className="eyebrow">ИГРОВОЙ ЗАЛ</div><h2>Выберите игру</h2></div>
@@ -458,7 +458,7 @@ export function TournamentPage() {
 
 export function MatchListPage() {
   const list = useData<MatchList>('/matches');
-  return <><Head kicker="РАСПИСАНИЕ" title="Матчи" description="Запускайте пары и возвращайтесь к незавершённым партиям." actions={newMatch}/><ErrorNotice>{list.error}</ErrorNotice>
+  return <><Head kicker="РАСПИСАНИЕ" title="Матчи" description="Запускайте пары и возвращайтесь к незавершённым партиям." actions={<><Link className="button primary" to="/play">Играть против ИИ</Link>{newMatch}</>}/><ErrorNotice>{list.error}</ErrorNotice>
     {list.data?.length ? <div className="panel list">{list.data.map(match => <Link key={match.id} to={'/matches/' + match.id}>
       <div className="tile-icon"><Swords size={17}/></div><div className="grow"><strong>{match.participants.map(p => p.displayName).join(' vs ')}</strong>
         <small>{match.customMatch ? "Дуэль · " : ""}{match.title} · {match.gameTitle}</small></div><Pill status={match.status}/><ArrowRight size={16}/></Link>)}</div>

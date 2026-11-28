@@ -5,7 +5,7 @@ import { fixedEffort } from '../../../../packages/shared/src/chat-profiles.js';
 import { modelIdentity } from '../../../../packages/shared/src/model.js';
 import { Avatar } from '../ui.js';
 
-export const participantTypes = { fixed_model: 'Модель', router: 'Маршрутизатор', dynamic: 'Динамический режим' };
+export const participantTypes = { fixed_model: 'Модель', router: 'Маршрутизатор', dynamic: 'Динамический режим', human: 'Человек' };
 export const modelMatches = (person: Participant, query: string) =>
   [person.displayName, person.model, person.desktopModelId, person.platform, fixedEffort(person) && formatEffort(fixedEffort(person)!)].join(' ').toLocaleLowerCase('ru').includes(query.trim().toLocaleLowerCase('ru'));
 export type Roster = Pick<TournamentConfig, 'entrants' | 'efforts' | 'allowExperimental' | 'seeding'>;

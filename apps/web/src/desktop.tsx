@@ -12,7 +12,7 @@ const empty:Status={enabled:false,desktopEnabled:false,apiProviders:[],run:null,
 const DesktopContext = createContext<Status>(empty);
 export const useDesktop = () => useContext(DesktopContext);
 export const isAutoActive = (run: DesktopRun | null | undefined) =>
-  Boolean(run && ['connecting', 'thinking', 'retrying', 'challenge', 'stopping'].includes(run.phase));
+  Boolean(run && ['connecting', 'human_turn', 'thinking', 'retrying', 'challenge', 'stopping'].includes(run.phase));
 
 let audio: AudioContext | undefined;
 export function armVerificationSound() {
@@ -131,7 +131,7 @@ export function DesktopCatalogue({ onImport }: { onImport: () => void }) {
 }
 
 const phases: Record<DesktopRun['phase'], string> = {
-  connecting: 'Подключение к Arena Desktop', thinking: 'Ожидание ответа модели', challenge: 'Нужна проверка человека',
+  human_turn: 'Ваш ход', connecting: 'Подключение к модели', thinking: 'Ожидание ответа модели', challenge: 'Нужна проверка человека',
   retrying: 'Повторяем запрос', stopping: 'Останавливаем автоигру', paused: 'Автоигра приостановлена', completed: 'Автоигра завершена',
 };
 export function AutoMatchPanel({ run, available, connectionReady, requiresApi, usesDesktop, matchStarted, onStart, onStop, busy }: {

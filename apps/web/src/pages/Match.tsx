@@ -9,6 +9,8 @@ import type { AutoOptions } from '../../../server/src/services/autoplay.js';
 import { apiProfile, automaticProfile, chatProfile } from '../../../../packages/shared/src/chat-profiles.js';
 import { DesktopTimeline } from './DesktopTimeline.js';
 import { Board } from '../games/Board.js';
+import { HumanTurn } from './Human.js';
+import { requiresAutomaticOpponent } from '../../../../packages/shared/src/human-play.js';
 import { ChanceDetails, ChanceRail, ChanceToggle, useLiveChance } from '../games/Chance.js';
 import { Avatar, Empty, ErrorNotice, Head, Loading, Pill } from '../ui.js';
 
@@ -252,23 +254,26 @@ export function MatchPage({ sounds }: { sounds?: boolean }) {
   const session = match.session;
   const next = !session || match.status === 'ABORTED' || (session.result.status !== 'ongoing' && match.status === 'IN_PROGRESS');
   const decision = decisionData.data?.revision === session?.revision ? decisionData.data : null;
-  const desktopPair = match.participants.length === 2 && match.participants.every(automaticProfile);
+  const human = match.humanPlay;
+  const humanMatch = match.tournament.humanSide !== undefined;
+  const opponents = match.participants.filter(person => person.participantType !== 'human');
+  const desktopPair = match.participants.length === 2 && opponents.every(automaticProfile);
   const requiresApi=match.participants.some(person=>!!apiProfile(person));
-  const connectionReady=match.participants.every(person=>{
+  const connectionReady=opponents.every(person=>{
     const profile=apiProfile(person);
     return profile ? apiProviders.includes(profile.provider):!!person.desktopModelId && desktopEnabled;
   });
   const autoAvailable = !match.incidentPending && match.tournament.status === 'ACTIVE' &&
     ['SCHEDULED', 'IN_PROGRESS', 'PAUSED', 'ABORTED'].includes(match.status) && session?.status !== 'QUARANTINED' &&
     match.tournament.fairness.timingMode === 'OFF';
-  const top = flip ? 0 : 1;
-  const bottom = flip ? 1 : 0;
+  const top = human ? (human.seat === 0 ? 1 : 0) : flip ? 0 : 1;
+  const bottom = human ? human.seat : flip ? 1 : 0;
   const dialogue = match.tournament.fairness.speechMode === 'DIALOGUE';
   const lastSay = dialogue ? match.events.at(-1)?.say : undefined;
   const result = session?.result;
   const latest = match.events.at(-1);
   const arrival = session && latest?.sequence === session.revision ? latest : undefined;
-  const showChance = live.enabled && live.available;
+  const showChance = !humanMatch && live.enabled && live.available;
   const probability = live.latest?.evaluation.wins;
   const winner = result?.status === 'win' ? match.participants.find(p => p.entrantId === result.winnerId) : undefined;
   return <div className="match-page">
@@ -293,23 +298,23 @@ export function MatchPage({ sounds }: { sounds?: boolean }) {
       <button className="button primary" disabled={busy || autoActive || match.tournament.status !== 'ACTIVE'} onClick={() => void command('start')}><Play size={17}/>Начать партию</button></div> :
       <div className="match-layout">
         <section className="panel stage"><div className="stage-head"><span><Swords size={16}/> {match.tournament.gameTitle}</span>
-          <div className="button-row">{live.available && <ChanceToggle live={live}/>} {session.game === 'chess' && <button className="icon-button ghost" aria-label="Перевернуть доску" title="Перевернуть доску" onClick={() => setFlip(!flip)}><ArrowLeftRight size={17}/></button>}
+          <div className="button-row">{!humanMatch && live.available && <ChanceToggle live={live}/>} {session.game === 'chess' && <button className="icon-button ghost" aria-label="Перевернуть доску" title="Перевернуть доску" onClick={() => setFlip(!flip)}><ArrowLeftRight size={17}/></button>}
             <Link className="icon-button ghost" to={'/replays/' + session.id} aria-label="Открыть повтор" title="Открыть повтор"><History size={17}/></Link></div></div>
           <div className={'stage-inner game-' + session.game}>
             <PlayerBar match={match} seat={top} chance={probability?.[top]} showChance={showChance} stale={!live.current}/>
             <div className={'spectator-board' + (showChance ? ' has-chance' : '')}><ChanceRail live={live} top={top}/>
-              <Board key={session.id} game={session.game} state={session.spectatorBoard ?? session.board} flip={flip} interactive={session.result.status === 'ongoing'}
+              <Board key={session.id} game={session.game} state={session.spectatorBoard ?? session.board} flip={human ? (human.seat === 1) !== flip : flip} interactive={session.result.status === 'ongoing'}
                 previous={match.events.at(-2)?.board} effect={arrival && { sequence: arrival.sequence,
                   actions: arrival.events, actorSeat: arrival.actor === session.seats[0] ? 0 : 1, won: arrival.result.status === 'win' && arrival.result.reasonCode === 'LINE' }}/>
             </div>
             <PlayerBar match={match} seat={bottom} chance={probability?.[bottom]} showChance={showChance} stale={!live.current}/>
-            <ChanceDetails live={live} sides={session.sides}/>
+            {!humanMatch && <ChanceDetails live={live} sides={session.sides}/>}
           </div>
           {lastSay && <div className="say-line"><MessageSquare size={16}/><span>{lastSay}</span></div>}
           {result && result.status !== 'ongoing' && <div className="result-bar">{winner ? 'Победитель · ' + winner.displayName : 'Ничья'} <span>{reasons[result.reasonCode] ?? result.reasonCode}</span></div>}
           <div className="stage-footer"><span>Партия {session.gameIndex} · Ходов {session.revision}</span>
             {session.game === 'chess' && <a href={'/api/v1/replays/' + session.id + '/pgn'} download="game.pgn"><ArrowDownToLine size={15}/> PGN</a>}
-            {['durak', 'holdem', 'battleship'].includes(session.game) && <button className="text-button" onClick={async () => {
+            {!humanMatch && ['durak', 'holdem', 'battleship'].includes(session.game) && <button className="text-button" onClick={async () => {
               if (judge) { setJudge(null); return; }
               if (!window.confirm('Открыть закрытые данные? Не передавайте этот экран участникам.')) return;
               try {
@@ -320,7 +325,7 @@ export function MatchPage({ sounds }: { sounds?: boolean }) {
             }}>{judge ? 'Скрыть закрытые данные' : 'Режим судьи'}</button>}</div>
           {!!judge && <pre className="judge">{JSON.stringify(judge, null, 2)}</pre>}</section>
         <div className="match-side">
-          {autoActive ? <div className="panel form"><p>Ходы автоматически принимаются после завершения ответа модели.</p></div> : decision ? <Operator key={decision.id} decision={decision} match={match} reload={reload} sounds={sounds}/> : next && ['IN_PROGRESS', 'ABORTED'].includes(match.status)
+          {human?.decision && human.legal ? <HumanTurn key={human.decision.id} match={match} reload={reload}/> : autoActive ? <div className="panel form"><p>Модель обдумывает ход или готовит следующую партию.</p></div> : humanMatch && !next && requiresAutomaticOpponent(session.game) ? <div className="panel form"><p>Для хода соперника запустите автоигру через подключённую модель.</p></div> : decision ? <Operator key={decision.id} decision={decision} match={match} reload={reload} sounds={sounds}/> : next && ['IN_PROGRESS', 'ABORTED'].includes(match.status)
             ? <section className="panel next-panel"><h2>{match.status === 'ABORTED' ? 'Партия остановлена' : 'Следующая партия'}</h2>
               <button className="button primary" disabled={busy || autoActive || match.tournament.status !== 'ACTIVE'} onClick={() => void command('start')}><Play size={16}/>
                 {match.status === 'ABORTED' ? 'Начать новую попытку' : 'Начать'}</button></section>
@@ -348,7 +353,7 @@ export function MatchPage({ sounds }: { sounds?: boolean }) {
                   if (reason?.trim()) void command('abort', { reason });
                 }}>Остановить матч</button>}
               {!!audit && <pre>{JSON.stringify(audit, null, 2)}</pre>}
-              {!autoActive && match.status === 'IN_PROGRESS' && session.result.status === 'ongoing' && session.revision > 0 && <form className="button-row" onSubmit={e => {
+              {!humanMatch && !autoActive && match.status === 'IN_PROGRESS' && session.result.status === 'ongoing' && session.revision > 0 && <form className="button-row" onSubmit={e => {
                 e.preventDefault();
                 if (window.confirm('Зафиксировать ошибку оператора в журнале?')) void correct();
               }}><input aria-label="Причина корректировки" placeholder="Причина корректировки" value={correctionReason}
