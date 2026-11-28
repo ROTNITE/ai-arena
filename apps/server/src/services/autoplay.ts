@@ -1,0 +1,396 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { setTimeout as wait } from 'node:timers/promises';
+import { apiProfile, effortKey, type ChatProfile } from '../../../../packages/shared/src/chat-profiles.js';
+import { ChatApis } from '../transport/chat-api.js';
+import { cacheReadyPacket } from '../../../../packages/protocol/src/performance.js';
+import type { DesktopTrace, PacketKind, TraceInput, TraceStage } from '../../../../packages/shared/src/desktop-trace.js';
+import { Arena, ArenaError } from './arena.js';
+import { reportModel, startDesktopTrace, type TurnTrace } from './desktop-trace.js';
+import { ArenaDesktop, DesktopError, type ChatReceipt, type DesktopChallenge } from '../transport/desktop.js';
+
+type Phase = 'connecting' | 'thinking' | 'retrying' | 'challenge' | 'stopping' | 'paused' | 'completed';
+export type DesktopRun = {
+  matchId: string; phase: Phase; ticks: number; boardTick: number; model?: string;
+  challenge?: DesktopChallenge; challengeId?: string; message?: string;
+  stage?: TraceStage; stageAt?: string; transport?: DesktopTrace['transport']; revision?: number; traceId?: string; profile: 'classic' | 'fast';
+};
+export type AutoOptions = { profile?: DesktopRun['profile']; parallel?: boolean; apiConsent?: boolean };
+type Job = { controller: AbortController; state: DesktopRun; promise?: Promise<void>; chatId?: string; stop?: Promise<void>;
+  id: string; life?:TurnTrace; piece?: TurnTrace; context: Map<string,ChatReceipt>;
+  usesDesktop: boolean; desktopHold?: {modelId?:string}; };
+type Client = Pick<ArenaDesktop, 'checkSession' | 'catalogue' | 'context' | 'play' | 'showVerification' | 'stop'>;
+type Match = ReturnType<Arena['match']>;
+type Decision = NonNullable<ReturnType<Arena['currentDecision']>>;
+const allowed = new Set(['SCHEDULED', 'IN_PROGRESS', 'PAUSED', 'ABORTED']);
+const notEnabled = () => new ArenaError(503, 'DESKTOP_DISABLED', 'Для подключения задайте AI_ARENA_DESKTOP_PORT или используйте скрипт запуска с Arena Desktop.');
+const digest = (text:string) => createHash('sha256').update(text).digest('hex');
+const uuidSeed = (key:string) => {
+  const h=digest(key);
+  return h.slice(0,8)+'-'+h.slice(8,12)+'-8'+h.slice(13,16)+'-8'+h.slice(17,20)+'-'+h.slice(20,32);
+};
+const sameReceipt=(a:ChatReceipt|undefined|null,b:ChatReceipt|undefined|null) =>
+  !!a && !!b && a.epoch===b.epoch && a.evalId===b.evalId && a.count===b.count;
+const drift = () => new DesktopError('DESKTOP_CONTEXT', 'Непрерывность чата не подтверждена. Ход не принят и попытка не списана. Проверьте чат, прежде чем продолжать.');
+const codeOf = (error:unknown) => error instanceof DesktopError || error instanceof ArenaError ? error.code : 'INTERNAL_ERROR';
+const visibleStages = new Set<TraceStage>(['turn_start','status_start','status_ready','catalogue_start','catalogue_ready','chat_check','packet_selected',
+  'memory_start','chat_dispatch','desktop_meta','pacing','challenge_open','challenge_done','desktop_retry','resume_wait','context_changed',
+  'first_reasoning','first_text','stream_done','judge_start','arena_retry','context_fallback']);
+
+export class Autoplay {
+  readonly maxConcurrent=2;
+  private running = new Map<string,Job>();
+  private states = new Map<string,DesktopRun>();
+  private last: DesktopRun | null = null;
+  private revision = 0;
+  private readonly listeners = new Set<(state: DesktopRun | null) => void>();
+  constructor(private readonly arena: Arena, private readonly desktop: Client | undefined,
+    private readonly onSubmit: (decisionId: string) => void = () => {}, private readonly saveTrace: (trace:DesktopTrace)=>void=()=>{}, private readonly apis=new ChatApis()) {}
+  get enabled() { return this.desktopEnabled||this.apis.configured().length>0; }
+  get desktopEnabled() { return Boolean(this.desktop); }
+  apiProviders() {return this.apis.configured();}
+  status(matchId?:string) { return matchId?this.states.get(matchId)??null:this.last; }
+  list() { return [...this.states.values()].sort((a,b)=>b.ticks-a.ticks); }
+  subscribe(listener: (state: DesktopRun | null) => void) {
+    this.listeners.add(listener);
+    listener(this.last);
+    return () => { this.listeners.delete(listener); };
+  }
+  private publish(job: Job, change: Partial<DesktopRun>) {
+    job.state = { ...job.state, ...change, ticks: ++this.revision };
+    this.last = job.state;
+    this.states.delete(job.state.matchId);
+    this.states.set(job.state.matchId,job.state);
+    if(this.states.size>40) {
+      const old=[...this.states.keys()].find(key=>!this.running.has(key));
+      if(old) this.states.delete(old);
+    }
+    for (const listener of this.listeners) listener(this.last);
+  }
+  private update(job: Job, change: Partial<DesktopRun>) {
+    if (!job.controller.signal.aborted) this.publish(job, change);
+  }
+  private trace(job:Job, info:Pick<DesktopTrace,'kind'|'sessionId'|'decisionId'|'modelId'|'revision'|'game'|'contextMode'|'transport'>) {
+    return startDesktopTrace({matchId:job.state.matchId,runId:job.id,profile:job.state.profile,...info},this.saveTrace,event=>{
+      if(visibleStages.has(event.kind)) this.update(job,{stage:event.kind,stageAt:new Date().toISOString()});
+    });
+  }
+  owns(matchId: string) { return this.running.has(matchId); }
+  assertManual(matchId: string) {
+    if (this.owns(matchId)) throw new ArenaError(409, 'DESKTOP_RUNNING', 'Остановите автоигру перед ручным управлением этим матчем.');
+  }
+  private client() { if (!this.desktop) throw notEnabled(); return this.desktop; }
+  async sync() {
+    if (this.running.size) throw new ArenaError(409, 'DESKTOP_RUNNING', 'Сначала остановите автоигры.');
+    const client = this.client();
+    await client.checkSession();
+    return this.arena.importDesktopModels(await client.catalogue(undefined, true));
+  }
+  async showVerification() {
+    if (!this.list().some(run=>!!run.challenge)) throw new ArenaError(409, 'DESKTOP_NO_CHALLENGE', 'Нет активной проверки человека для автоигры.');
+    await this.client().showVerification();
+  }
+  private checkMatch(match: Match) {
+    if (!allowed.has(match.status) || match.tournament.status !== 'ACTIVE' || match.session?.status === 'QUARANTINED' || match.incidentPending) {
+      throw new ArenaError(409, 'DESKTOP_MATCH', 'Автоигра доступна только в активном турнире, в незавершённом матче без инцидента.');
+    }
+    if (match.participants.length !== 2 || match.participants.some(person => !person.desktopModelId && !apiProfile(person))) {
+      throw new ArenaError(422, 'AUTO_MODELS', 'Для автоигры выберите два профиля API или Arena Desktop. Веб-профили используют ручной ввод.');
+    }
+    if (match.tournament.fairness.timingMode === 'ON') {
+      throw new ArenaError(422, 'DESKTOP_TIMER', 'Автоигра не использует операторский таймер. Выберите регламент без ручного таймера.');
+    }
+  }
+  start(key:string, options:AutoOptions={}) {
+    if(this.running.has(key)) throw new ArenaError(409,'DESKTOP_RUNNING','Автоигра уже запущена на этом матче.');
+    if(this.running.size >= this.maxConcurrent || this.running.size && !options.parallel)
+      throw new ArenaError(409,'DESKTOP_RUNNING','Для второго матча включите параллельный запуск. Одновременно доступны не более двух матчей.');
+    const match=this.arena.match(key,false);
+    this.checkMatch(match);
+    const usesDesktop=match.participants.some(person=>!!person.desktopModelId);
+    if(usesDesktop) {
+      this.client();
+      if([...this.running.values()].some(job=>!!job.state.challenge))
+        throw new ArenaError(409,'DESKTOP_WAIT','Дождитесь завершения проверки в Arena Desktop.');
+    }
+    const profiles=match.participants.flatMap(person=>apiProfile(person)??[]);
+    if(profiles.length && !options.apiConsent)
+      throw new ArenaError(422,'API_CONSENT','Подтвердите использование внешнего API с отдельным пользовательским ключом.');
+    for(const profile of profiles) this.apis.verify(profile);
+    const job:Job={ id:randomUUID(), controller:new AbortController(), context:new Map(), usesDesktop, state: {
+      matchId:key,phase:'connecting',ticks:0,boardTick:0,profile:options.profile??'classic',
+    }};
+    this.running.set(key,job);
+    this.publish(job,{});
+    job.promise=this.run(job);
+    return job.state;
+  }
+  stop(key:string) {
+    const job=this.running.get(key);
+    if(!job) return this.status(key);
+    if(!job.controller.signal.aborted) {
+      (job.piece??job.life)?.add({kind:'stop_requested'});
+      this.publish(job,{phase:'stopping',challenge:undefined,challengeId:undefined});
+      job.controller.abort();
+      if(job.chatId) job.stop=this.client().stop(job.chatId)
+        .then(()=>job.piece?.add({kind:'desktop_stop',code:'OK'}),()=>job.piece?.add({kind:'desktop_stop',code:'STOP_UNCONFIRMED'}));
+    }
+    return job.state;
+  }
+  async close() {
+    const jobs=[...this.running.values()];
+    for(const job of jobs) this.stop(job.state.matchId);
+    await Promise.allSettled(jobs.map(job=>job.promise));
+  }
+  private async playProvider(job:Job,match:Match,decision:Decision,profile:ChatProfile,name:string) {
+    const session=match.session!;
+    const signal=job.controller.signal;
+    const trace=this.trace(job,{kind:'move',sessionId:session.id,decisionId:decision.id,
+      modelId:reportModel(profile.id),revision:decision.revision,game:session.game,contextMode:decision.contextMode,transport:'official_chat_api'});
+    job.piece=trace;
+    this.update(job,{phase:'thinking',model:name+' · '+profile.platform,transport:'official_chat_api',message:undefined,traceId:trace.id,revision:decision.revision});
+    trace.add({kind:'turn_start',index:decision.attempts});
+    const history=decision.contextMode==='STATELESS_TURN'?[]:this.arena.apiHistory(session.id,decision.actor,profile.id);
+    const full=decision.correction??decision.packet.text;
+    const fast=job.state.profile==='fast'&&!decision.correction;
+    const shortened=fast&&history.length>0&&!!decision.packet.continuation;
+    const source=shortened ? decision.packet.continuation! : full;
+    const prompt=fast ? cacheReadyPacket(source,session.game==='chess'):source;
+    const kind:PacketKind=decision.correction?'correction':shortened?'fast_continuation':fast?'fast_full':'full';
+    const sentHash=digest(prompt);
+    trace.add({kind:'packet_selected',packet:kind,sha256:sentHash,bytes:Buffer.byteLength(prompt),baselineBytes:Buffer.byteLength(full),request:1});
+    const raw=await this.apis.play(profile,prompt,history,signal,event=>trace.add({...event,request:1}));
+    signal.throwIfAborted();
+    trace.add({kind:'judge_start'});
+    const outcome=this.arena.submit(decision.id,{clientRequestId:randomUUID(),rawResponse:raw,
+      expectedRevision:decision.revision,actor:decision.actor,matchId:match.id},
+      {profileId:profile.id,apiModel:profile.apiModel!,prompt,sentKind:kind,sentHash,onTiming:trace.add});
+    trace.add({kind:'judge_done',code:outcome.code,index:outcome.remaining});
+    try {this.onSubmit(decision.id);} catch { /* backup is separate from judgement */ }
+    trace.finish(outcome.accepted?'accepted':'rejected');
+    job.piece=undefined;
+    if(!outcome.accepted&&!['FORMAT_ERROR','SCHEMA_ERROR','ILLEGAL_ACTION'].includes(outcome.code)) {
+      throw new ArenaError(409,outcome.code,'Ответ API не относится к ожидаемому ходу. Позиция сохранена.');
+    }
+  }
+  private async run(job:Job) {
+    const client=this.desktop;
+    const key=job.state.matchId, signal=job.controller.signal;
+    const life=this.trace(job,{kind:'run'});
+    job.life=life;
+    let final:'completed'|'paused'|'stopped'='paused';
+    let activeDesktopModelId: string | undefined;
+    const checkSession=async(trace:TurnTrace, refresh=false)=>{
+      trace.add({kind:'status_start'});
+      const status=await this.client().checkSession(signal,refresh);
+      trace.add({kind:'status_ready'});
+      return status;
+    };
+    try {
+      let match=this.arena.match(key,false);
+      this.checkMatch(match);
+      let account:string|null|undefined;
+      if(match.participants.some(person=>person.desktopModelId)) {
+        account=(await checkSession(life,true)).current_account_id;
+        life.add({kind:'catalogue_start'});
+        const available=new Set((await this.client().catalogue(signal)).map(model=>model.id));
+        life.add({kind:'catalogue_ready',index:available.size});
+        if(match.participants.some(person=>person.desktopModelId&&!available.has(person.desktopModelId))) {
+          throw new DesktopError('DESKTOP_MODEL','Один из участников недоступен в текущем каталоге Direct / Text.');
+        }
+      }
+      signal.throwIfAborted();
+      match=this.arena.match(key,false);
+      this.checkMatch(match);
+      if(match.status==='PAUSED') match=this.arena.matchStatus(key,true);
+      for(;;) {
+        signal.throwIfAborted();
+        if(['COMPLETED','FORFEITED'].includes(match.status)) {
+          final='completed';
+          this.publish(job,{phase:'completed',model:undefined,challenge:undefined,challengeId:undefined,stage:undefined,
+            message:'Серия завершена.',boardTick:job.state.boardTick+1});
+          return;
+        }
+        activeDesktopModelId=undefined;
+        this.checkMatch(match);
+        if(['SCHEDULED','ABORTED'].includes(match.status)||match.session?.status==='COMPLETED') {
+          match=this.arena.startMatch(key);
+          life.add({kind:'game_ready',index:match.session?.gameIndex});
+          job.context.clear();
+          this.update(job,{boardTick:job.state.boardTick+1});
+        }
+        const decision=this.arena.currentDecision(key);
+        if(!decision || match.status!=='IN_PROGRESS' || !match.session) throw new ArenaError(409,'DESKTOP_DECISION','Нет открытого решения для автоигры.');
+        const player=match.participants.find(person=>person.entrantId===decision.actor)!;
+        const profile=apiProfile(player);
+        if(profile) {
+          if(!player.effort||effortKey(player.effort)!==effortKey(profile.effort))
+            throw new ArenaError(422,'API_EFFORT','Effort профиля отличается от регистрации. Ход не отправлен.');
+          await this.playProvider(job,match,decision,profile,player.displayName);
+          match=this.arena.match(key,false);
+          this.update(job,{boardTick:job.state.boardTick+1});
+          continue;
+        }
+        const desktop=this.client();
+        const modelId=player.desktopModelId!;
+        activeDesktopModelId=modelId;
+        // A new operator start/resume owns fresh chats, even if Desktop still
+        // returns the same account id after a restart or partial response.
+        // Within that run keep the per-player/per-game isolation unchanged.
+        const chatId=uuidSeed(['ai-arena-direct-v2',job.id,match.session.id,player.entrantId,modelId,account??'',decision.contextMode,
+          decision.contextMode==='STATELESS_TURN'?decision.id:''].join('/'));
+        const trace=this.trace(job,{kind:'move',sessionId:match.session.id,decisionId:decision.id,modelId:reportModel(modelId),
+          revision:decision.revision,game:match.session.game,contextMode:decision.contextMode,transport:'arena_desktop'});
+        job.piece=trace;
+        this.update(job,{phase:'thinking',model:player.displayName,transport:'arena_desktop',message:undefined,challenge:undefined,challengeId:undefined,
+          traceId:trace.id,revision:decision.revision});
+        trace.add({kind:'turn_start',index:decision.attempts});
+        const guard=async()=>{
+          const status=await checkSession(trace);
+          if(account!==status.current_account_id) throw new DesktopError('DESKTOP_ACCOUNT_CHANGED',
+            'Аккаунт Arena Desktop изменился. Ответ не принят. Когда вход завершится, продолжите автоигру в новом чате с того же хода.');
+        };
+        await guard();
+        signal.throwIfAborted();
+        const fast = job.state.profile==='fast';
+        const persistent = decision.contextMode==='PERSISTENT_CHAT';
+        const eligible = fast && decision.contextMode!=='STATELESS_TURN';
+        const expected=job.context.get(chatId);
+        let requestNo=0;
+        const readContext=async(phase:'BEFORE'|'AFTER')=>{
+          trace.add({kind:'chat_check',code:phase,request:requestNo||1});
+          const info=await desktop.context(chatId,signal);
+          trace.add({kind:'chat_checked',code:phase,index:info?.count,note:info?'chat_verified':'no_chat_metadata',request:requestNo||1});
+          return info;
+        };
+        const before=eligible && expected ? await readContext('BEFORE') : undefined;
+        if(expected && before!==undefined && !sameReceipt(before,expected)) {
+          job.context.delete(chatId);
+          trace.add({kind:'context_changed',note:'chat_replaced'});
+          if(persistent) throw drift();
+        }
+        let short=eligible && !!decision.packet.continuation && !decision.correction && sameReceipt(before,expected);
+        let retryGeneration=false, retryContext=false;
+        let raw:string, sentKind:PacketKind, sentHash:string;
+        let receipt:ChatReceipt|null|undefined;
+        for(;;) {
+          requestNo++;
+          let contextRenewed=false;
+          let desktopRetried=false;
+          let reportedIndex:number|undefined;
+          const unoptimized=short ? decision.packet.continuation! : decision.correction ?? decision.packet.text;
+          const prompt=fast && !decision.correction ? cacheReadyPacket(unoptimized,match.session.game==='chess') : unoptimized;
+          const base=decision.correction??decision.packet.text;
+          sentKind=decision.correction?'correction':short?'fast_continuation':fast&&prompt!==unoptimized?'fast_full':'full';
+          sentHash=digest(prompt);
+          trace.add({kind:'packet_selected',packet:sentKind,sha256:sentHash,bytes:Buffer.byteLength(prompt),baselineBytes:Buffer.byteLength(base),
+            note:fast?'cache_unknown':undefined,request:requestNo});
+          if(job.desktopHold && (!job.desktopHold.modelId || job.desktopHold.modelId===modelId))
+            throw new DesktopError('DESKTOP_SHARED_PAUSE','Пауза из-за лимита Arena Desktop в другом матче. Этот ход не отправлялся.');
+          try {
+            raw=await desktop.play({
+              chatId,modelId,prompt,signal,
+              onTrace: (event:TraceInput)=>{
+                if(event.kind==='chat_dispatch') job.chatId=chatId;
+                if(event.kind==='context_changed') contextRenewed=true;
+                if(event.kind==='desktop_retry') desktopRetried=true;
+                if(event.kind==='stream_done') reportedIndex=event.index;
+                trace.add({...event,request:requestNo});
+              },
+              onChallenge: challenge=>{
+                if(challenge) {
+                  if(job.state.phase==='challenge'&&job.state.challenge===challenge) return;
+                  this.update(job,{phase:'challenge',challenge,challengeId:randomUUID(),
+                    message:'Подтвердите проверку человека в окне Arena Desktop. Ход подождёт.'});
+                } else this.update(job,{phase:'thinking',challenge:undefined,challengeId:undefined,message:undefined});
+              },
+            });
+          } catch(error) {
+            if(signal.aborted || codeOf(error)!=='DESKTOP_GENERATION') throw error;
+            job.chatId=undefined;
+            if(desktopRetried) throw new DesktopError('DESKTOP_GENERATION',
+              'Arena Desktop уже повторил запрос и не получил ответ. Дополнительный повтор не отправлен. Можно продолжить с того же хода.');
+            if(retryGeneration) throw new DesktopError('DESKTOP_GENERATION','Arena дважды не сгенерировала ответ. Позиция и попытки сохранены. Когда будете готовы, продолжите автоигру.');
+            retryGeneration=true;
+            trace.add({kind:'arena_retry',code:'DESKTOP_GENERATION',request:requestNo});
+            this.update(job,{phase:'retrying',message:'Сбой генерации. Повторяем этот же ход один раз, без штрафа.',challenge:undefined,challengeId:undefined});
+            await wait(1100,undefined,{signal});
+            await guard();
+            short=false;
+            this.update(job,{phase:'thinking',message:'Повтор запроса после сбоя генерации.'});
+            continue;
+          }
+          signal.throwIfAborted();
+          job.chatId=undefined;
+          receipt=eligible?await readContext('AFTER'):undefined;
+          const receiptMatches=!!receipt && (reportedIndex===undefined||receipt.count===reportedIndex+1);
+          const sameRemote=!!receipt && !!before && receipt.epoch===before.epoch && receipt.evalId===before.evalId;
+          if(short && (contextRenewed || !sameRemote || !receiptMatches || receipt!.count!==before!.count+2)) {
+            job.context.delete(chatId);
+            trace.add({kind:'context_fallback',note:contextRenewed?'context_renewed':'order_unconfirmed',request:requestNo});
+            if(persistent || retryContext || (!contextRenewed && !receipt)) throw drift();
+            retryContext=true;
+            short=false;
+            await guard();
+            continue;
+          }
+          if(persistent && (contextRenewed || (before && receipt && !sameRemote))) throw drift();
+          if(!receiptMatches) receipt=undefined;
+          break;
+        }
+        // A finished stream is not sufficient if its account changed while
+        // it was in flight. Check again before handing the output to the judge.
+        await guard();
+        signal.throwIfAborted();
+        trace.add({kind:'judge_start'});
+        const outcome=this.arena.submit(decision.id,{clientRequestId:randomUUID(),rawResponse:raw,
+          expectedRevision:decision.revision,actor:decision.actor,matchId:key},{modelId,chatId,sentKind,sentHash,onTiming:trace.add});
+        trace.add({kind:'judge_done',code:outcome.code,index:outcome.remaining});
+        try { this.onSubmit(decision.id); } catch { /* backup scheduling must not invalidate a completed move */ }
+        if(!outcome.accepted && !['FORMAT_ERROR','SCHEMA_ERROR','ILLEGAL_ACTION'].includes(outcome.code)) {
+          trace.finish('rejected'); job.piece=undefined;
+          throw new ArenaError(409,outcome.code,'Ответ не привязан к ожидаемому решению или обработка остановилась. Ход не применён.');
+        }
+        if(outcome.accepted && receipt) job.context.set(chatId,receipt);
+        else job.context.delete(chatId);
+        match=this.arena.match(key,false);
+        trace.add({kind:'refresh_done',index:match.session?.revision});
+        trace.finish(outcome.accepted?'accepted':'rejected');
+        job.piece=undefined;
+        this.update(job,{boardTick:job.state.boardTick+1});
+      }
+    } catch(error) {
+      const code=codeOf(error);
+      if(!signal.aborted && code==='DESKTOP_RATE_LIMIT' && activeDesktopModelId) {
+        const modelId=error instanceof DesktopError && error.rate?.rateScope==='model'?activeDesktopModelId:undefined;
+        for(const other of this.running.values()) {
+          if(other===job || !other.usesDesktop) continue;
+          const held=other.desktopHold;
+          other.desktopHold={modelId:held && held.modelId!==modelId?undefined:modelId};
+        }
+      }
+      if(client&&job.chatId&&!job.stop&&!['DESKTOP_BUSY','DESKTOP_MODEL','DESKTOP_RATE_LIMIT'].includes(code)&&
+        !(error instanceof DesktopError&&error.challenge)) {
+        job.stop=client.stop(job.chatId)
+          .then(()=>job.piece?.add({kind:'desktop_stop',code:'OK'}),()=>job.piece?.add({kind:'desktop_stop',code:'STOP_UNCONFIRMED'}));
+      }
+      await job.stop;
+      try {
+        const match=this.arena.match(key,false);
+        if(match.status==='IN_PROGRESS'&&match.session?.status!=='QUARANTINED') this.arena.matchStatus(key,false);
+      } catch { /* A concurrently removed or paused tournament has no live turn to pause. */ }
+      final=signal.aborted?'stopped':'paused';
+      job.piece?.add({kind:'run_close',code:signal.aborted?'OPERATOR_STOP':code});
+      job.piece?.finish(final);
+      const challenge=error instanceof DesktopError&&!signal.aborted?error.challenge:undefined;
+      this.publish(job,{phase:'paused',challenge,challengeId:challenge?job.state.challengeId??randomUUID():undefined,
+        stage:undefined,boardTick:job.state.boardTick+1,message:signal.aborted?'Автоигра остановлена. Принятые ходы сохранены.':
+          error instanceof DesktopError || error instanceof ArenaError ? error.message :
+            'Не удалось получить ход от Arena Desktop. Принятые ходы сохранены. Проверьте соединение и продолжите.'});
+      life.add({kind:'run_close',code:signal.aborted?'OPERATOR_STOP':code});
+    } finally {
+      if(final==='completed') life.add({kind:'run_close',code:'OK'});
+      life.finish(final);
+      this.running.delete(key);
+    }
+  }
+}

@@ -1,0 +1,3443 @@
+{
+  "schema": 1,
+  "games": [
+    {
+      "game": "chess",
+      "seed": "golden-chess-win-0",
+      "players": [
+        "north",
+        "south"
+      ],
+      "actions": [
+        {
+          "type": "move",
+          "from": "f2",
+          "to": "f3"
+        },
+        {
+          "type": "move",
+          "from": "e7",
+          "to": "e5"
+        },
+        {
+          "type": "move",
+          "from": "g2",
+          "to": "g4"
+        },
+        {
+          "type": "move",
+          "from": "d8",
+          "to": "h4"
+        }
+      ],
+      "result": {
+        "status": "win",
+        "winnerId": "south",
+        "reasonCode": "CHECKMATE"
+      },
+      "stateHash": "634308347fce154147761e529a23d229b5b97489481802b21ed718e8d10892a8"
+    },
+    {
+      "game": "chess",
+      "seed": "golden-chess-draw-0",
+      "players": [
+        "north",
+        "south"
+      ],
+      "actions": [
+        {
+          "type": "move",
+          "from": "g1",
+          "to": "f3"
+        },
+        {
+          "type": "move",
+          "from": "g8",
+          "to": "f6"
+        },
+        {
+          "type": "move",
+          "from": "f3",
+          "to": "g1"
+        },
+        {
+          "type": "move",
+          "from": "f6",
+          "to": "g8"
+        },
+        {
+          "type": "move",
+          "from": "g1",
+          "to": "f3"
+        },
+        {
+          "type": "move",
+          "from": "g8",
+          "to": "f6"
+        },
+        {
+          "type": "move",
+          "from": "f3",
+          "to": "g1"
+        },
+        {
+          "type": "move",
+          "from": "f6",
+          "to": "g8"
+        }
+      ],
+      "result": {
+        "status": "draw",
+        "reasonCode": "THREEFOLD_REPETITION"
+      },
+      "stateHash": "deb3effba25a0841ccefdb790665f604b755c395ba75ab606f53b24759354199"
+    },
+    {
+      "game": "durak",
+      "seed": "golden-durak-win-0",
+      "players": [
+        "north",
+        "south"
+      ],
+      "actions": [
+        {
+          "type": "attack",
+          "card": "JD"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "7S"
+        },
+        {
+          "type": "defend",
+          "attackCard": "7S",
+          "defenseCard": "8S"
+        },
+        {
+          "type": "throw_in",
+          "card": "8H"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "AH"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "KC"
+        },
+        {
+          "type": "defend",
+          "attackCard": "KC",
+          "defenseCard": "AH"
+        },
+        {
+          "type": "throw_in",
+          "card": "KS"
+        },
+        {
+          "type": "defend",
+          "attackCard": "KS",
+          "defenseCard": "8H"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "7S"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "JD"
+        },
+        {
+          "type": "defend",
+          "attackCard": "JD",
+          "defenseCard": "6H"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "7S"
+        },
+        {
+          "type": "defend",
+          "attackCard": "7S",
+          "defenseCard": "JH"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "TH"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "8D"
+        },
+        {
+          "type": "defend",
+          "attackCard": "8D",
+          "defenseCard": "TH"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "8C"
+        },
+        {
+          "type": "defend",
+          "attackCard": "8C",
+          "defenseCard": "7H"
+        },
+        {
+          "type": "throw_in",
+          "card": "7C"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "JC"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "QD"
+        },
+        {
+          "type": "defend",
+          "attackCard": "QD",
+          "defenseCard": "9H"
+        },
+        {
+          "type": "throw_in",
+          "card": "9S"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "throw_in",
+          "card": "QH"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "JS"
+        },
+        {
+          "type": "defend",
+          "attackCard": "JS",
+          "defenseCard": "9H"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "AS"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "JC"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "8S"
+        },
+        {
+          "type": "defend",
+          "attackCard": "8S",
+          "defenseCard": "QS"
+        },
+        {
+          "type": "throw_in",
+          "card": "QH"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "throw_in",
+          "card": "QD"
+        },
+        {
+          "type": "throw_in",
+          "card": "8C"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "7C"
+        },
+        {
+          "type": "defend",
+          "attackCard": "7C",
+          "defenseCard": "JC"
+        },
+        {
+          "type": "throw_in",
+          "card": "7H"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "9S"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "6C"
+        },
+        {
+          "type": "defend",
+          "attackCard": "6C",
+          "defenseCard": "8C"
+        },
+        {
+          "type": "throw_in",
+          "card": "6S"
+        },
+        {
+          "type": "defend",
+          "attackCard": "6S",
+          "defenseCard": "QS"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "AS"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "QC"
+        },
+        {
+          "type": "defend",
+          "attackCard": "QC",
+          "defenseCard": "AC"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "AS"
+        },
+        {
+          "type": "defend",
+          "attackCard": "AS",
+          "defenseCard": "QH"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "8S"
+        },
+        {
+          "type": "defend",
+          "attackCard": "8S",
+          "defenseCard": "KH"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "KD"
+        },
+        {
+          "type": "defend",
+          "attackCard": "KD",
+          "defenseCard": "AD"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "7H"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "JC"
+        },
+        {
+          "type": "defend",
+          "attackCard": "JC",
+          "defenseCard": "7H"
+        },
+        {
+          "type": "throw_in",
+          "card": "7C"
+        },
+        {
+          "type": "defend",
+          "attackCard": "7C",
+          "defenseCard": "9C"
+        },
+        {
+          "type": "throw_in",
+          "card": "9D"
+        },
+        {
+          "type": "defend",
+          "attackCard": "9D",
+          "defenseCard": "TD"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "7D"
+        },
+        {
+          "type": "defend",
+          "attackCard": "7D",
+          "defenseCard": "QD"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "9S"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "6D"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "TS"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "end_attack"
+        }
+      ],
+      "result": {
+        "status": "win",
+        "winnerId": "north",
+        "reasonCode": "EMPTY_HAND"
+      },
+      "stateHash": "67d40a920fbe8a1473f0b05ca1cf8233d6902696dbb2f658e4195981c977cbad"
+    },
+    {
+      "game": "durak",
+      "seed": "golden-durak-draw-559",
+      "players": [
+        "north",
+        "south"
+      ],
+      "actions": [
+        {
+          "type": "attack",
+          "card": "QS"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "7S"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "TS"
+        },
+        {
+          "type": "defend",
+          "attackCard": "TS",
+          "defenseCard": "QS"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "JS"
+        },
+        {
+          "type": "defend",
+          "attackCard": "JS",
+          "defenseCard": "6C"
+        },
+        {
+          "type": "throw_in",
+          "card": "JD"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "8H"
+        },
+        {
+          "type": "defend",
+          "attackCard": "8H",
+          "defenseCard": "6C"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "KS"
+        },
+        {
+          "type": "defend",
+          "attackCard": "KS",
+          "defenseCard": "JC"
+        },
+        {
+          "type": "throw_in",
+          "card": "KH"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "throw_in",
+          "card": "JS"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "JD"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "7D"
+        },
+        {
+          "type": "defend",
+          "attackCard": "7D",
+          "defenseCard": "KC"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "KH"
+        },
+        {
+          "type": "defend",
+          "attackCard": "KH",
+          "defenseCard": "8C"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "6D"
+        },
+        {
+          "type": "defend",
+          "attackCard": "6D",
+          "defenseCard": "QD"
+        },
+        {
+          "type": "throw_in",
+          "card": "QH"
+        },
+        {
+          "type": "defend",
+          "attackCard": "QH",
+          "defenseCard": "JC"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "AH"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "7H"
+        },
+        {
+          "type": "defend",
+          "attackCard": "7H",
+          "defenseCard": "TH"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "9D"
+        },
+        {
+          "type": "defend",
+          "attackCard": "9D",
+          "defenseCard": "JD"
+        },
+        {
+          "type": "throw_in",
+          "card": "9C"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "QC"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "TD"
+        },
+        {
+          "type": "defend",
+          "attackCard": "TD",
+          "defenseCard": "9C"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "7S"
+        },
+        {
+          "type": "defend",
+          "attackCard": "7S",
+          "defenseCard": "8S"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "AH"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "AD"
+        },
+        {
+          "type": "defend",
+          "attackCard": "AD",
+          "defenseCard": "QC"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "JH"
+        },
+        {
+          "type": "defend",
+          "attackCard": "JH",
+          "defenseCard": "7C"
+        },
+        {
+          "type": "throw_in",
+          "card": "JS"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "throw_in",
+          "card": "JD"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "AH"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "throw_in",
+          "card": "AS"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "9S"
+        },
+        {
+          "type": "defend",
+          "attackCard": "9S",
+          "defenseCard": "AS"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "6S"
+        },
+        {
+          "type": "defend",
+          "attackCard": "6S",
+          "defenseCard": "AC"
+        },
+        {
+          "type": "throw_in",
+          "card": "6H"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "throw_in",
+          "card": "AH"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "8D"
+        },
+        {
+          "type": "defend",
+          "attackCard": "8D",
+          "defenseCard": "9D"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "6S"
+        },
+        {
+          "type": "defend",
+          "attackCard": "6S",
+          "defenseCard": "7C"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "JH"
+        },
+        {
+          "type": "defend",
+          "attackCard": "JH",
+          "defenseCard": "AC"
+        },
+        {
+          "type": "throw_in",
+          "card": "JS"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "throw_in",
+          "card": "JD"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "KD"
+        },
+        {
+          "type": "defend",
+          "attackCard": "KD",
+          "defenseCard": "TC"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "AH"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "KS"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "AC"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "JD"
+        },
+        {
+          "type": "defend",
+          "attackCard": "JD",
+          "defenseCard": "AC"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "AH"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "9H"
+        },
+        {
+          "type": "defend",
+          "attackCard": "9H",
+          "defenseCard": "JH"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "6H"
+        },
+        {
+          "type": "take"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "JS"
+        },
+        {
+          "type": "defend",
+          "attackCard": "JS",
+          "defenseCard": "KS"
+        },
+        {
+          "type": "end_attack"
+        },
+        {
+          "type": "attack",
+          "card": "6H"
+        },
+        {
+          "type": "defend",
+          "attackCard": "6H",
+          "defenseCard": "AH"
+        },
+        {
+          "type": "end_attack"
+        }
+      ],
+      "result": {
+        "status": "draw",
+        "reasonCode": "BOTH_EMPTY"
+      },
+      "stateHash": "359b8d5d97884d965e131b418b7447932bef3be815cdcdc2a711da8985d1bb66"
+    },
+    {
+      "game": "holdem",
+      "seed": "golden-holdem-win-0",
+      "players": [
+        "north",
+        "south"
+      ],
+      "actions": [
+        {
+          "type": "all_in"
+        },
+        {
+          "type": "call"
+        }
+      ],
+      "result": {
+        "status": "win",
+        "winnerId": "north",
+        "reasonCode": "BUST"
+      },
+      "stateHash": "d4e7be684cab8a6dcd4177928f95b5442d03c2645fa8896477dfcaa40e8121b2"
+    },
+    {
+      "game": "holdem",
+      "seed": "golden-holdem-draw-0",
+      "players": [
+        "north",
+        "south"
+      ],
+      "actions": [
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        },
+        {
+          "type": "fold"
+        }
+      ],
+      "result": {
+        "status": "draw",
+        "reasonCode": "EQUAL_STACKS"
+      },
+      "stateHash": "f4d345b85f6ad1cdbb15fee3e7a28bd0597a4417bdf87a306c56e1c4654b6b06"
+    },
+    {
+      "game": "connect4",
+      "seed": "golden-connect4-win-0",
+      "players": [
+        "north",
+        "south"
+      ],
+      "actions": [
+        {
+          "type": "drop",
+          "column": 1
+        },
+        {
+          "type": "drop",
+          "column": 2
+        },
+        {
+          "type": "drop",
+          "column": 1
+        },
+        {
+          "type": "drop",
+          "column": 2
+        },
+        {
+          "type": "drop",
+          "column": 1
+        },
+        {
+          "type": "drop",
+          "column": 2
+        },
+        {
+          "type": "drop",
+          "column": 1
+        }
+      ],
+      "result": {
+        "status": "win",
+        "winnerId": "north",
+        "reasonCode": "LINE"
+      },
+      "stateHash": "37f0b9c5660580343d5a4ad239267c6d5053b8968bc9c85721e9248f3d71e02f"
+    },
+    {
+      "game": "connect4",
+      "seed": "golden-connect4-draw-333",
+      "players": [
+        "north",
+        "south"
+      ],
+      "actions": [
+        {
+          "type": "drop",
+          "column": 2
+        },
+        {
+          "type": "drop",
+          "column": 3
+        },
+        {
+          "type": "drop",
+          "column": 7
+        },
+        {
+          "type": "drop",
+          "column": 2
+        },
+        {
+          "type": "drop",
+          "column": 1
+        },
+        {
+          "type": "drop",
+          "column": 6
+        },
+        {
+          "type": "drop",
+          "column": 2
+        },
+        {
+          "type": "drop",
+          "column": 3
+        },
+        {
+          "type": "drop",
+          "column": 5
+        },
+        {
+          "type": "drop",
+          "column": 3
+        },
+        {
+          "type": "drop",
+          "column": 3
+        },
+        {
+          "type": "drop",
+          "column": 1
+        },
+        {
+          "type": "drop",
+          "column": 7
+        },
+        {
+          "type": "drop",
+          "column": 2
+        },
+        {
+          "type": "drop",
+          "column": 1
+        },
+        {
+          "type": "drop",
+          "column": 7
+        },
+        {
+          "type": "drop",
+          "column": 1
+        },
+        {
+          "type": "drop",
+          "column": 4
+        },
+        {
+          "type": "drop",
+          "column": 1
+        },
+        {
+          "type": "drop",
+          "column": 5
+        },
+        {
+          "type": "drop",
+          "column": 7
+        },
+        {
+          "type": "drop",
+          "column": 3
+        },
+        {
+          "type": "drop",
+          "column": 4
+        },
+        {
+          "type": "drop",
+          "column": 2
+        },
+        {
+          "type": "drop",
+          "column": 5
+        },
+        {
+          "type": "drop",
+          "column": 5
+        },
+        {
+          "type": "drop",
+          "column": 3
+        },
+        {
+          "type": "drop",
+          "column": 6
+        },
+        {
+          "type": "drop",
+          "column": 5
+        },
+        {
+          "type": "drop",
+          "column": 1
+        },
+        {
+          "type": "drop",
+          "column": 7
+        },
+        {
+          "type": "drop",
+          "column": 5
+        },
+        {
+          "type": "drop",
+          "column": 6
+        },
+        {
+          "type": "drop",
+          "column": 6
+        },
+        {
+          "type": "drop",
+          "column": 2
+        },
+        {
+          "type": "drop",
+          "column": 6
+        },
+        {
+          "type": "drop",
+          "column": 6
+        },
+        {
+          "type": "drop",
+          "column": 7
+        },
+        {
+          "type": "drop",
+          "column": 4
+        },
+        {
+          "type": "drop",
+          "column": 4
+        },
+        {
+          "type": "drop",
+          "column": 4
+        },
+        {
+          "type": "drop",
+          "column": 4
+        }
+      ],
+      "result": {
+        "status": "draw",
+        "reasonCode": "FULL_BOARD"
+      },
+      "stateHash": "255c22d8e2408bb642324f7d3bb3e70337344e442069a1e79b7d1b5121fb0e0d"
+    },
+    {
+      "game": "draughts",
+      "seed": "golden-draughts-win-0",
+      "players": [
+        "north",
+        "south"
+      ],
+      "actions": [
+        {
+          "type": "move",
+          "path": [
+            "g3",
+            "f4"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "b6",
+            "c5"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "f2",
+            "g3"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "c5",
+            "b4"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "c3",
+            "a5"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "f6",
+            "g5"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "b2",
+            "c3"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "a7",
+            "b6"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "g1",
+            "f2"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "g5",
+            "h4"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "f4",
+            "e5"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "d6",
+            "f4"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "e3",
+            "g5"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "h4",
+            "f6"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "c1",
+            "b2"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "e7",
+            "d6"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "g3",
+            "f4"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "f6",
+            "g5"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "c3",
+            "b4"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "g5",
+            "e3",
+            "g1"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "h2",
+            "g3"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "g1",
+            "f2"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "b4",
+            "c5"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "f2",
+            "h4"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "c5",
+            "a7"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "f8",
+            "e7"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "d2",
+            "e3"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "h4",
+            "g3"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "e1",
+            "f2"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "g3",
+            "e1"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "b2",
+            "c3"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "e1",
+            "b4"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "a5",
+            "c3"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "e7",
+            "f6"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "a3",
+            "b4"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "d8",
+            "e7"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "c3",
+            "d4"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "d6",
+            "c5"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "d4",
+            "b6",
+            "d8"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "h6",
+            "g5"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "a1",
+            "b2"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "b8",
+            "c7"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "d8",
+            "b6"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "g5",
+            "f4"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "e3",
+            "g5"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "f6",
+            "h4"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "b6",
+            "f2"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "g7",
+            "f6"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "f2",
+            "g1"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "f6",
+            "g5"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "g1",
+            "h2"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "g5",
+            "f4"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "h2",
+            "c7"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "h4",
+            "g3"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "c7",
+            "h2"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "e7",
+            "d6"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "h2",
+            "c7"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "h8",
+            "g7"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "a7",
+            "b8"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "g7",
+            "f6"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "b4",
+            "a5"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "f6",
+            "g5"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "c7",
+            "h2"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "g5",
+            "h4"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "b8",
+            "e5"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "h4",
+            "g3"
+          ]
+        },
+        {
+          "type": "move",
+          "path": [
+            "h2",
+            "f4"
+          ]
+        }
+      ],
+      "result": {
+        "status": "win",
+        "winnerId": "north",
+        "reasonCode": "NO_MOVES"
+      },
+      "stateHash": "66bc97c9f0552fa7fdb487d96673b97e1aeac5fa2b29e5c7aef5122ede4a6918"
+    },
+    {
+      "game": "reversi",
+      "seed": "golden-reversi-win-0",
+      "players": [
+        "north",
+        "south"
+      ],
+      "actions": [
+        {
+          "type": "place",
+          "cell": "e6"
+        },
+        {
+          "type": "place",
+          "cell": "d6"
+        },
+        {
+          "type": "place",
+          "cell": "c5"
+        },
+        {
+          "type": "place",
+          "cell": "b4"
+        },
+        {
+          "type": "place",
+          "cell": "d7"
+        },
+        {
+          "type": "place",
+          "cell": "f6"
+        },
+        {
+          "type": "place",
+          "cell": "d3"
+        },
+        {
+          "type": "place",
+          "cell": "c3"
+        },
+        {
+          "type": "place",
+          "cell": "f4"
+        },
+        {
+          "type": "place",
+          "cell": "g4"
+        },
+        {
+          "type": "place",
+          "cell": "f5"
+        },
+        {
+          "type": "place",
+          "cell": "d8"
+        },
+        {
+          "type": "place",
+          "cell": "f7"
+        },
+        {
+          "type": "place",
+          "cell": "g8"
+        },
+        {
+          "type": "place",
+          "cell": "b5"
+        },
+        {
+          "type": "place",
+          "cell": "g6"
+        },
+        {
+          "type": "place",
+          "cell": "f8"
+        },
+        {
+          "type": "place",
+          "cell": "d2"
+        },
+        {
+          "type": "place",
+          "cell": "a3"
+        },
+        {
+          "type": "place",
+          "cell": "b6"
+        },
+        {
+          "type": "place",
+          "cell": "c2"
+        },
+        {
+          "type": "place",
+          "cell": "e8"
+        },
+        {
+          "type": "place",
+          "cell": "c7"
+        },
+        {
+          "type": "place",
+          "cell": "b1"
+        },
+        {
+          "type": "place",
+          "cell": "f3"
+        },
+        {
+          "type": "place",
+          "cell": "b7"
+        },
+        {
+          "type": "place",
+          "cell": "h3"
+        },
+        {
+          "type": "place",
+          "cell": "a5"
+        },
+        {
+          "type": "place",
+          "cell": "b8"
+        },
+        {
+          "type": "place",
+          "cell": "g5"
+        },
+        {
+          "type": "place",
+          "cell": "h4"
+        },
+        {
+          "type": "place",
+          "cell": "h5"
+        },
+        {
+          "type": "place",
+          "cell": "b2"
+        },
+        {
+          "type": "place",
+          "cell": "g3"
+        },
+        {
+          "type": "place",
+          "cell": "b3"
+        },
+        {
+          "type": "place",
+          "cell": "a4"
+        },
+        {
+          "type": "place",
+          "cell": "f2"
+        },
+        {
+          "type": "place",
+          "cell": "a2"
+        },
+        {
+          "type": "place",
+          "cell": "e7"
+        },
+        {
+          "type": "place",
+          "cell": "g7"
+        },
+        {
+          "type": "place",
+          "cell": "c6"
+        },
+        {
+          "type": "place",
+          "cell": "h2"
+        },
+        {
+          "type": "place",
+          "cell": "h7"
+        },
+        {
+          "type": "place",
+          "cell": "e1"
+        },
+        {
+          "type": "place",
+          "cell": "c4"
+        },
+        {
+          "type": "place",
+          "cell": "c8"
+        },
+        {
+          "type": "place",
+          "cell": "h8"
+        },
+        {
+          "type": "place",
+          "cell": "h6"
+        },
+        {
+          "type": "place",
+          "cell": "d1"
+        },
+        {
+          "type": "place",
+          "cell": "c1"
+        },
+        {
+          "type": "place",
+          "cell": "a1"
+        },
+        {
+          "type": "place",
+          "cell": "e3"
+        },
+        {
+          "type": "place",
+          "cell": "h1"
+        },
+        {
+          "type": "place",
+          "cell": "a6"
+        },
+        {
+          "type": "place",
+          "cell": "g2"
+        },
+        {
+          "type": "place",
+          "cell": "a8"
+        },
+        {
+          "type": "place",
+          "cell": "f1"
+        },
+        {
+          "type": "place",
+          "cell": "g1"
+        },
+        {
+          "type": "place",
+          "cell": "a7"
+        },
+        {
+          "type": "place",
+          "cell": "e2"
+        }
+      ],
+      "result": {
+        "status": "win",
+        "winnerId": "north",
+        "reasonCode": "DISC_COUNT"
+      },
+      "stateHash": "5ee1f913832a9a86405091832b6e9901d91f19f0ca851a886d9798dbd9e4567e"
+    },
+    {
+      "game": "reversi",
+      "seed": "golden-reversi-draw-7",
+      "players": [
+        "north",
+        "south"
+      ],
+      "actions": [
+        {
+          "type": "place",
+          "cell": "d3"
+        },
+        {
+          "type": "place",
+          "cell": "c3"
+        },
+        {
+          "type": "place",
+          "cell": "e6"
+        },
+        {
+          "type": "place",
+          "cell": "d6"
+        },
+        {
+          "type": "place",
+          "cell": "c7"
+        },
+        {
+          "type": "place",
+          "cell": "f5"
+        },
+        {
+          "type": "place",
+          "cell": "c6"
+        },
+        {
+          "type": "place",
+          "cell": "e7"
+        },
+        {
+          "type": "place",
+          "cell": "f4"
+        },
+        {
+          "type": "place",
+          "cell": "f6"
+        },
+        {
+          "type": "place",
+          "cell": "b3"
+        },
+        {
+          "type": "place",
+          "cell": "b6"
+        },
+        {
+          "type": "place",
+          "cell": "c4"
+        },
+        {
+          "type": "place",
+          "cell": "d8"
+        },
+        {
+          "type": "place",
+          "cell": "d7"
+        },
+        {
+          "type": "place",
+          "cell": "e3"
+        },
+        {
+          "type": "place",
+          "cell": "f8"
+        },
+        {
+          "type": "place",
+          "cell": "b2"
+        },
+        {
+          "type": "place",
+          "cell": "g5"
+        },
+        {
+          "type": "place",
+          "cell": "c5"
+        },
+        {
+          "type": "place",
+          "cell": "f3"
+        },
+        {
+          "type": "place",
+          "cell": "g7"
+        },
+        {
+          "type": "place",
+          "cell": "b7"
+        },
+        {
+          "type": "place",
+          "cell": "g3"
+        },
+        {
+          "type": "place",
+          "cell": "g2"
+        },
+        {
+          "type": "place",
+          "cell": "a2"
+        },
+        {
+          "type": "place",
+          "cell": "a5"
+        },
+        {
+          "type": "place",
+          "cell": "e8"
+        },
+        {
+          "type": "place",
+          "cell": "b5"
+        },
+        {
+          "type": "place",
+          "cell": "c8"
+        },
+        {
+          "type": "place",
+          "cell": "b8"
+        },
+        {
+          "type": "place",
+          "cell": "g4"
+        },
+        {
+          "type": "place",
+          "cell": "h3"
+        },
+        {
+          "type": "place",
+          "cell": "h5"
+        },
+        {
+          "type": "place",
+          "cell": "f7"
+        },
+        {
+          "type": "place",
+          "cell": "a4"
+        },
+        {
+          "type": "place",
+          "cell": "c2"
+        },
+        {
+          "type": "place",
+          "cell": "a7"
+        },
+        {
+          "type": "place",
+          "cell": "a1"
+        },
+        {
+          "type": "place",
+          "cell": "c1"
+        },
+        {
+          "type": "place",
+          "cell": "b4"
+        },
+        {
+          "type": "place",
+          "cell": "h2"
+        },
+        {
+          "type": "place",
+          "cell": "h8"
+        },
+        {
+          "type": "place",
+          "cell": "g6"
+        },
+        {
+          "type": "place",
+          "cell": "f2"
+        },
+        {
+          "type": "place",
+          "cell": "h1"
+        },
+        {
+          "type": "place",
+          "cell": "h6"
+        },
+        {
+          "type": "place",
+          "cell": "h4"
+        },
+        {
+          "type": "place",
+          "cell": "g1"
+        },
+        {
+          "type": "place",
+          "cell": "h7"
+        },
+        {
+          "type": "place",
+          "cell": "d1"
+        },
+        {
+          "type": "place",
+          "cell": "a3"
+        },
+        {
+          "type": "place",
+          "cell": "b1"
+        },
+        {
+          "type": "place",
+          "cell": "d2"
+        },
+        {
+          "type": "place",
+          "cell": "g8"
+        },
+        {
+          "type": "place",
+          "cell": "e1"
+        },
+        {
+          "type": "place",
+          "cell": "e2"
+        },
+        {
+          "type": "place",
+          "cell": "f1"
+        },
+        {
+          "type": "place",
+          "cell": "a6"
+        },
+        {
+          "type": "place",
+          "cell": "a8"
+        }
+      ],
+      "result": {
+        "status": "draw",
+        "reasonCode": "EQUAL_DISCS"
+      },
+      "stateHash": "c2ef66e874e804e5e88fbb6760ed03657fce617af64a4727949f7691fd56678b"
+    },
+    {
+      "game": "battleship",
+      "seed": "golden-battleship-win-0",
+      "players": [
+        "north",
+        "south"
+      ],
+      "actions": [
+        {
+          "type": "place_fleet",
+          "ships": [
+            {
+              "start": "A1",
+              "length": 4,
+              "direction": "H"
+            },
+            {
+              "start": "F1",
+              "length": 3,
+              "direction": "H"
+            },
+            {
+              "start": "A3",
+              "length": 3,
+              "direction": "H"
+            },
+            {
+              "start": "E3",
+              "length": 2,
+              "direction": "H"
+            },
+            {
+              "start": "H3",
+              "length": 2,
+              "direction": "H"
+            },
+            {
+              "start": "A5",
+              "length": 2,
+              "direction": "H"
+            },
+            {
+              "start": "D5",
+              "length": 1,
+              "direction": "H"
+            },
+            {
+              "start": "F5",
+              "length": 1,
+              "direction": "H"
+            },
+            {
+              "start": "H5",
+              "length": 1,
+              "direction": "H"
+            },
+            {
+              "start": "J5",
+              "length": 1,
+              "direction": "H"
+            }
+          ]
+        },
+        {
+          "type": "place_fleet",
+          "ships": [
+            {
+              "start": "A1",
+              "length": 4,
+              "direction": "H"
+            },
+            {
+              "start": "F1",
+              "length": 3,
+              "direction": "H"
+            },
+            {
+              "start": "A3",
+              "length": 3,
+              "direction": "H"
+            },
+            {
+              "start": "E3",
+              "length": 2,
+              "direction": "H"
+            },
+            {
+              "start": "H3",
+              "length": 2,
+              "direction": "H"
+            },
+            {
+              "start": "A5",
+              "length": 2,
+              "direction": "H"
+            },
+            {
+              "start": "D5",
+              "length": 1,
+              "direction": "H"
+            },
+            {
+              "start": "F5",
+              "length": 1,
+              "direction": "H"
+            },
+            {
+              "start": "H5",
+              "length": 1,
+              "direction": "H"
+            },
+            {
+              "start": "J5",
+              "length": 1,
+              "direction": "H"
+            }
+          ]
+        },
+        {
+          "type": "fire",
+          "cell": "G9"
+        },
+        {
+          "type": "fire",
+          "cell": "F10"
+        },
+        {
+          "type": "fire",
+          "cell": "I8"
+        },
+        {
+          "type": "fire",
+          "cell": "E2"
+        },
+        {
+          "type": "fire",
+          "cell": "I2"
+        },
+        {
+          "type": "fire",
+          "cell": "H6"
+        },
+        {
+          "type": "fire",
+          "cell": "E2"
+        },
+        {
+          "type": "fire",
+          "cell": "B2"
+        },
+        {
+          "type": "fire",
+          "cell": "J3"
+        },
+        {
+          "type": "fire",
+          "cell": "E10"
+        },
+        {
+          "type": "fire",
+          "cell": "C7"
+        },
+        {
+          "type": "fire",
+          "cell": "I3"
+        },
+        {
+          "type": "fire",
+          "cell": "C9"
+        },
+        {
+          "type": "fire",
+          "cell": "E4"
+        },
+        {
+          "type": "fire",
+          "cell": "C6"
+        },
+        {
+          "type": "fire",
+          "cell": "C8"
+        },
+        {
+          "type": "fire",
+          "cell": "J1"
+        },
+        {
+          "type": "fire",
+          "cell": "D8"
+        },
+        {
+          "type": "fire",
+          "cell": "J5"
+        },
+        {
+          "type": "fire",
+          "cell": "A3"
+        },
+        {
+          "type": "fire",
+          "cell": "I1"
+        },
+        {
+          "type": "fire",
+          "cell": "C2"
+        },
+        {
+          "type": "fire",
+          "cell": "E6"
+        },
+        {
+          "type": "fire",
+          "cell": "J5"
+        },
+        {
+          "type": "fire",
+          "cell": "C5"
+        },
+        {
+          "type": "fire",
+          "cell": "G10"
+        },
+        {
+          "type": "fire",
+          "cell": "H4"
+        },
+        {
+          "type": "fire",
+          "cell": "A5"
+        },
+        {
+          "type": "fire",
+          "cell": "I7"
+        },
+        {
+          "type": "fire",
+          "cell": "A5"
+        },
+        {
+          "type": "fire",
+          "cell": "A6"
+        },
+        {
+          "type": "fire",
+          "cell": "C2"
+        },
+        {
+          "type": "fire",
+          "cell": "A8"
+        },
+        {
+          "type": "fire",
+          "cell": "C10"
+        },
+        {
+          "type": "fire",
+          "cell": "D6"
+        },
+        {
+          "type": "fire",
+          "cell": "D6"
+        },
+        {
+          "type": "fire",
+          "cell": "J8"
+        },
+        {
+          "type": "fire",
+          "cell": "A9"
+        },
+        {
+          "type": "fire",
+          "cell": "J7"
+        },
+        {
+          "type": "fire",
+          "cell": "B10"
+        },
+        {
+          "type": "fire",
+          "cell": "A7"
+        },
+        {
+          "type": "fire",
+          "cell": "H9"
+        },
+        {
+          "type": "fire",
+          "cell": "F10"
+        },
+        {
+          "type": "fire",
+          "cell": "C5"
+        },
+        {
+          "type": "fire",
+          "cell": "H8"
+        },
+        {
+          "type": "fire",
+          "cell": "C4"
+        },
+        {
+          "type": "fire",
+          "cell": "H9"
+        },
+        {
+          "type": "fire",
+          "cell": "J3"
+        },
+        {
+          "type": "fire",
+          "cell": "H10"
+        },
+        {
+          "type": "fire",
+          "cell": "J8"
+        },
+        {
+          "type": "fire",
+          "cell": "G5"
+        },
+        {
+          "type": "fire",
+          "cell": "D5"
+        },
+        {
+          "type": "fire",
+          "cell": "F4"
+        },
+        {
+          "type": "fire",
+          "cell": "F9"
+        },
+        {
+          "type": "fire",
+          "cell": "J2"
+        },
+        {
+          "type": "fire",
+          "cell": "H7"
+        },
+        {
+          "type": "fire",
+          "cell": "H7"
+        },
+        {
+          "type": "fire",
+          "cell": "H3"
+        },
+        {
+          "type": "fire",
+          "cell": "D3"
+        },
+        {
+          "type": "fire",
+          "cell": "E7"
+        },
+        {
+          "type": "fire",
+          "cell": "H5"
+        },
+        {
+          "type": "fire",
+          "cell": "B5"
+        },
+        {
+          "type": "fire",
+          "cell": "H1"
+        },
+        {
+          "type": "fire",
+          "cell": "D7"
+        },
+        {
+          "type": "fire",
+          "cell": "A4"
+        },
+        {
+          "type": "fire",
+          "cell": "B2"
+        },
+        {
+          "type": "fire",
+          "cell": "F8"
+        },
+        {
+          "type": "fire",
+          "cell": "J9"
+        },
+        {
+          "type": "fire",
+          "cell": "G8"
+        },
+        {
+          "type": "fire",
+          "cell": "D4"
+        },
+        {
+          "type": "fire",
+          "cell": "E3"
+        },
+        {
+          "type": "fire",
+          "cell": "F5"
+        },
+        {
+          "type": "fire",
+          "cell": "I9"
+        },
+        {
+          "type": "fire",
+          "cell": "D5"
+        },
+        {
+          "type": "fire",
+          "cell": "J10"
+        },
+        {
+          "type": "fire",
+          "cell": "I8"
+        },
+        {
+          "type": "fire",
+          "cell": "G2"
+        },
+        {
+          "type": "fire",
+          "cell": "B5"
+        },
+        {
+          "type": "fire",
+          "cell": "H3"
+        },
+        {
+          "type": "fire",
+          "cell": "D9"
+        },
+        {
+          "type": "fire",
+          "cell": "B3"
+        },
+        {
+          "type": "fire",
+          "cell": "C3"
+        },
+        {
+          "type": "fire",
+          "cell": "F6"
+        },
+        {
+          "type": "fire",
+          "cell": "F9"
+        },
+        {
+          "type": "fire",
+          "cell": "D9"
+        },
+        {
+          "type": "fire",
+          "cell": "G7"
+        },
+        {
+          "type": "fire",
+          "cell": "B1"
+        },
+        {
+          "type": "fire",
+          "cell": "E8"
+        },
+        {
+          "type": "fire",
+          "cell": "H10"
+        },
+        {
+          "type": "fire",
+          "cell": "F8"
+        },
+        {
+          "type": "fire",
+          "cell": "F2"
+        },
+        {
+          "type": "fire",
+          "cell": "B10"
+        },
+        {
+          "type": "fire",
+          "cell": "A7"
+        },
+        {
+          "type": "fire",
+          "cell": "D2"
+        },
+        {
+          "type": "fire",
+          "cell": "D10"
+        },
+        {
+          "type": "fire",
+          "cell": "F4"
+        },
+        {
+          "type": "fire",
+          "cell": "F1"
+        },
+        {
+          "type": "fire",
+          "cell": "E1"
+        },
+        {
+          "type": "fire",
+          "cell": "B8"
+        },
+        {
+          "type": "fire",
+          "cell": "G1"
+        },
+        {
+          "type": "fire",
+          "cell": "H5"
+        },
+        {
+          "type": "fire",
+          "cell": "A10"
+        },
+        {
+          "type": "fire",
+          "cell": "D10"
+        },
+        {
+          "type": "fire",
+          "cell": "A8"
+        },
+        {
+          "type": "fire",
+          "cell": "J1"
+        },
+        {
+          "type": "fire",
+          "cell": "H8"
+        },
+        {
+          "type": "fire",
+          "cell": "H2"
+        },
+        {
+          "type": "fire",
+          "cell": "D7"
+        },
+        {
+          "type": "fire",
+          "cell": "E3"
+        },
+        {
+          "type": "fire",
+          "cell": "I10"
+        },
+        {
+          "type": "fire",
+          "cell": "C1"
+        },
+        {
+          "type": "fire",
+          "cell": "E9"
+        },
+        {
+          "type": "fire",
+          "cell": "F5"
+        },
+        {
+          "type": "fire",
+          "cell": "I7"
+        },
+        {
+          "type": "fire",
+          "cell": "H1"
+        },
+        {
+          "type": "fire",
+          "cell": "C8"
+        },
+        {
+          "type": "fire",
+          "cell": "E10"
+        },
+        {
+          "type": "fire",
+          "cell": "B9"
+        },
+        {
+          "type": "fire",
+          "cell": "C9"
+        },
+        {
+          "type": "fire",
+          "cell": "B1"
+        },
+        {
+          "type": "fire",
+          "cell": "J10"
+        },
+        {
+          "type": "fire",
+          "cell": "F3"
+        },
+        {
+          "type": "fire",
+          "cell": "C1"
+        },
+        {
+          "type": "fire",
+          "cell": "I1"
+        },
+        {
+          "type": "fire",
+          "cell": "J9"
+        },
+        {
+          "type": "fire",
+          "cell": "E9"
+        },
+        {
+          "type": "fire",
+          "cell": "D8"
+        },
+        {
+          "type": "fire",
+          "cell": "G1"
+        },
+        {
+          "type": "fire",
+          "cell": "G10"
+        },
+        {
+          "type": "fire",
+          "cell": "D2"
+        },
+        {
+          "type": "fire",
+          "cell": "D1"
+        },
+        {
+          "type": "fire",
+          "cell": "I3"
+        },
+        {
+          "type": "fire",
+          "cell": "A9"
+        },
+        {
+          "type": "fire",
+          "cell": "C7"
+        },
+        {
+          "type": "fire",
+          "cell": "F7"
+        },
+        {
+          "type": "fire",
+          "cell": "F3"
+        },
+        {
+          "type": "fire",
+          "cell": "G9"
+        },
+        {
+          "type": "fire",
+          "cell": "B9"
+        },
+        {
+          "type": "fire",
+          "cell": "B7"
+        },
+        {
+          "type": "fire",
+          "cell": "B7"
+        },
+        {
+          "type": "fire",
+          "cell": "E8"
+        },
+        {
+          "type": "fire",
+          "cell": "I9"
+        },
+        {
+          "type": "fire",
+          "cell": "A2"
+        },
+        {
+          "type": "fire",
+          "cell": "A2"
+        },
+        {
+          "type": "fire",
+          "cell": "F7"
+        },
+        {
+          "type": "fire",
+          "cell": "A3"
+        },
+        {
+          "type": "fire",
+          "cell": "A10"
+        },
+        {
+          "type": "fire",
+          "cell": "J7"
+        },
+        {
+          "type": "fire",
+          "cell": "F1"
+        },
+        {
+          "type": "fire",
+          "cell": "G7"
+        },
+        {
+          "type": "fire",
+          "cell": "I10"
+        },
+        {
+          "type": "fire",
+          "cell": "C10"
+        },
+        {
+          "type": "fire",
+          "cell": "C3"
+        },
+        {
+          "type": "fire",
+          "cell": "A1"
+        },
+        {
+          "type": "fire",
+          "cell": "B8"
+        },
+        {
+          "type": "fire",
+          "cell": "E7"
+        },
+        {
+          "type": "fire",
+          "cell": "D1"
+        },
+        {
+          "type": "fire",
+          "cell": "B3"
+        }
+      ],
+      "result": {
+        "status": "win",
+        "winnerId": "south",
+        "reasonCode": "FLEET_DESTROYED"
+      },
+      "stateHash": "78378c26c81f4e1e0dec55ea06b1c1c2c16fff886adb1f81b88f7034deb1d15c"
+    },
+    {
+      "game": "tictactoe",
+      "seed": "golden-tictactoe-win-0",
+      "players": [
+        "north",
+        "south"
+      ],
+      "actions": [
+        {
+          "type": "place",
+          "cell": "A1"
+        },
+        {
+          "type": "place",
+          "cell": "B1"
+        },
+        {
+          "type": "place",
+          "cell": "A2"
+        },
+        {
+          "type": "place",
+          "cell": "B2"
+        },
+        {
+          "type": "place",
+          "cell": "A3"
+        }
+      ],
+      "result": {
+        "status": "win",
+        "winnerId": "north",
+        "reasonCode": "LINE"
+      },
+      "stateHash": "37bc14c668b39a92cbac00c1b5ac9af82343c15b5fcc46cdd1db34315deff103"
+    },
+    {
+      "game": "tictactoe",
+      "seed": "golden-tictactoe-draw-0",
+      "players": [
+        "north",
+        "south"
+      ],
+      "actions": [
+        {
+          "type": "place",
+          "cell": "A1"
+        },
+        {
+          "type": "place",
+          "cell": "B2"
+        },
+        {
+          "type": "place",
+          "cell": "C3"
+        },
+        {
+          "type": "place",
+          "cell": "A3"
+        },
+        {
+          "type": "place",
+          "cell": "C1"
+        },
+        {
+          "type": "place",
+          "cell": "B1"
+        },
+        {
+          "type": "place",
+          "cell": "B3"
+        },
+        {
+          "type": "place",
+          "cell": "C2"
+        },
+        {
+          "type": "place",
+          "cell": "A2"
+        }
+      ],
+      "result": {
+        "status": "draw",
+        "reasonCode": "FULL_BOARD"
+      },
+      "stateHash": "16bdfb24c6488885180173d9b1c8b5d7210e4bcda5b81811e9fd98f2733fa68f"
+    }
+  ],
+  "tournament": {
+    "seeds": [
+      "A",
+      "B",
+      "C",
+      "D",
+      "E",
+      "F",
+      "G"
+    ],
+    "singleElimination": [
+      [
+        "A",
+        null
+      ],
+      [
+        "D",
+        "E"
+      ],
+      [
+        "B",
+        "G"
+      ],
+      [
+        "C",
+        "F"
+      ]
+    ],
+    "roundRobin": [
+      [
+        [
+          "A",
+          null
+        ],
+        [
+          "B",
+          "G"
+        ],
+        [
+          "C",
+          "F"
+        ],
+        [
+          "D",
+          "E"
+        ]
+      ],
+      [
+        [
+          "A",
+          "G"
+        ],
+        [
+          null,
+          "F"
+        ],
+        [
+          "B",
+          "E"
+        ],
+        [
+          "C",
+          "D"
+        ]
+      ],
+      [
+        [
+          "A",
+          "F"
+        ],
+        [
+          "G",
+          "E"
+        ],
+        [
+          null,
+          "D"
+        ],
+        [
+          "B",
+          "C"
+        ]
+      ],
+      [
+        [
+          "A",
+          "E"
+        ],
+        [
+          "F",
+          "D"
+        ],
+        [
+          "G",
+          "C"
+        ],
+        [
+          null,
+          "B"
+        ]
+      ],
+      [
+        [
+          "A",
+          "D"
+        ],
+        [
+          "E",
+          "C"
+        ],
+        [
+          "F",
+          "B"
+        ],
+        [
+          "G",
+          null
+        ]
+      ],
+      [
+        [
+          "A",
+          "C"
+        ],
+        [
+          "D",
+          "B"
+        ],
+        [
+          "E",
+          null
+        ],
+        [
+          "F",
+          "G"
+        ]
+      ],
+      [
+        [
+          "A",
+          "B"
+        ],
+        [
+          "C",
+          null
+        ],
+        [
+          "D",
+          "G"
+        ],
+        [
+          "E",
+          "F"
+        ]
+      ]
+    ],
+    "swiss": [
+      [
+        "A",
+        "D"
+      ],
+      [
+        "B",
+        "E"
+      ],
+      [
+        "C",
+        "F"
+      ],
+      [
+        "G",
+        null
+      ]
+    ]
+  }
+}
