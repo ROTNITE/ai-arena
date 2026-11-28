@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: ['feature/human-vs-ai']
+    branches: [main]
 permissions:
   contents: read
 concurrency:

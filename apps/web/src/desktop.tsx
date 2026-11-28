@@ -108,7 +108,8 @@ export function DesktopRunningLink() {
 }
 
 export function DesktopCatalogue({ onImport }: { onImport: () => void }) {
-  const { desktopEnabled:enabled } = useDesktop();
+  const { desktopEnabled:enabled, runs } = useDesktop();
+  const syncBlocked=runs.some(isAutoActive);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [issue, setIssue] = useState('');
@@ -116,7 +117,8 @@ export function DesktopCatalogue({ onImport }: { onImport: () => void }) {
     <div><h2><Bot size={18}/> Модели Arena Desktop</h2>
       <p>Импортируйте все модели, доступные вашему клиенту в Direct / Text. Сопоставление по точному ID.</p>
       {!enabled && <small>Для подключения запустите арену через scripts/windows-desktop.ps1 или задайте AI_ARENA_DESKTOP_PORT.</small>}</div>
-    <div className="button-row"><button className="button secondary" disabled={!enabled || busy} onClick={async () => {
+    {syncBlocked&&<small>Синхронизация доступна после остановки активных автоигр.</small>}
+    <div className="button-row"><button className="button secondary" disabled={!enabled || busy || syncBlocked} onClick={async () => {
       setBusy(true); setIssue(''); setNotice('');
       try {
         const result = await post<{ total: number; created: number; updated: number }>('/desktop/catalogue');
@@ -134,12 +136,12 @@ const phases: Record<DesktopRun['phase'], string> = {
   human_turn: 'Ваш ход', connecting: 'Подключение к модели', thinking: 'Ожидание ответа модели', challenge: 'Нужна проверка человека',
   retrying: 'Повторяем запрос', stopping: 'Останавливаем автоигру', paused: 'Автоигра приостановлена', completed: 'Автоигра завершена',
 };
-export function AutoMatchPanel({ run, available, connectionReady, requiresApi, usesDesktop, matchStarted, onStart, onStop, busy }: {
-  run: DesktopRun | null; available: boolean; connectionReady:boolean; requiresApi:boolean; usesDesktop:boolean; matchStarted:boolean; onStart: (options:AutoOptions) => void; onStop: () => void; busy: boolean;
+export function AutoMatchPanel({ run, available, connectionReady, requiresApi, usesDesktop, matchStarted, onStart, onStop, busy, human=false }: {
+  run: DesktopRun | null; available: boolean; connectionReady:boolean; requiresApi:boolean; usesDesktop:boolean; matchStarted:boolean; onStart: (options:AutoOptions) => void; onStop: () => void; busy: boolean; human?:boolean;
 }) {
   const { enabled, runs, maxConcurrent } = useDesktop();
   const [error, setError] = useState('');
-  const [fast,setFast]=useState(false);
+  const [fast,setFast]=useState(run?.profile==='fast');
   const [parallel,setParallel]=useState(false);
   const [apiConsent,setApiConsent]=useState(false);
   const active=runs.filter(isAutoActive).length;
@@ -147,7 +149,7 @@ export function AutoMatchPanel({ run, available, connectionReady, requiresApi, u
   return <section className="panel form desktop-match">
     <h2><Bot size={18}/> {requiresApi?'Автоигра через API и подключённые профили':'Автоигра через Arena Desktop'}</h2>
     {run ? <p role="status">{phases[run.phase]}{run.model && ' · ' + run.model}{run.message && '. ' + run.message}</p> :
-      <p>Отправляет каждому участнику его игровой пакет через зарегистрированное подключение.</p>}
+      <p>{human?'Модель автоматически получает свой игровой пакет и отвечает только за соперника. Вы управляете своей стороной на доске.':'Отправляет каждому участнику его игровой пакет через зарегистрированное подключение.'}</p>}
     {run && <DesktopStage run={run}/>}
     {enabled && <div className="desktop-others"><small>Активные автоигры {active} / {maxConcurrent}</small>
       {runs.filter(row=>isAutoActive(row)&&row.matchId!==run?.matchId).map(row=>

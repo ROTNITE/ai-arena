@@ -191,3 +191,32 @@ test('private automatic match hides opponent packet, seed, operator, evaluation 
     expect(store.get<{revision:number}>('SELECT revision FROM game_sessions WHERE id=?',sessionId)?.revision).toBe(1);
   }finally{await app.close();}
 });
+
+
+test('automatic duel requires a bound model and keeps manual exchange disabled before start and after pause',async()=>{
+  const mock=await fakeDesktop();
+  const {arena,app,autoplay}=createServer({store:openStore(':memory:'),desktop:new ArenaDesktop(mock.port)});
+  try{
+    const manual=arena.saveParticipant({displayName:'Manual',model:'Manual'});
+    const bad=await app.inject({method:'POST',url:'/api/v1/matches/human',payload:{opponentId:manual.id,game:'tictactoe',automatic:true}});
+    expect(bad.statusCode).toBe(422);
+    expect(arena.matchList()).toEqual([]);
+    const {ids}=await autoplay.sync();
+    const match=arena.createHumanMatch({opponentId:ids[0],game:'tictactoe',side:1,automatic:true});
+    expect(match.tournament.humanAutomatic).toBe(true);
+    const decision=arena.currentDecision(match.id)!;
+    expect((await app.inject('/api/v1/matches/'+match.id+'/current-decision')).json()).toBeNull();
+    const forged=await app.inject({method:'POST',url:'/api/v1/decisions/'+decision.id+'/submit',payload:{
+      clientRequestId:randomUUID(),expectedRevision:0,rawResponse:'DECISION_ID: '+decision.id+'\nACTION: {"type":"place","cell":"A1"}'}});
+    expect(forged.statusCode).toBe(403);
+    expect(arena.match(match.id).session?.revision).toBe(0);
+    autoplay.start(match.id);
+    await expect.poll(()=>arena.match(match.id).humanPlay?.decision?.revision).toBe(1);
+    expect(mock.turns).toHaveLength(1);
+    expect(mock.turns[0].model_id).toBe(arena.participant(ids[0]).desktopModelId);
+    autoplay.stop(match.id);
+    await expect.poll(()=>autoplay.status(match.id)?.phase).toBe('paused');
+    expect(arena.match(match.id).tournament.humanAutomatic).toBe(true);
+    expect(arena.visibleDecision(match.id)).toBeNull();
+  }finally{await app.close();await mock.close();}
+});
