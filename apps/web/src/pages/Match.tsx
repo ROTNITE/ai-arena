@@ -9,6 +9,8 @@ import type { AutoOptions } from '../../../server/src/services/autoplay.js';
 import { apiProfile, automaticProfile, chatProfile } from '../../../../packages/shared/src/chat-profiles.js';
 import { DesktopTimeline } from './DesktopTimeline.js';
 import { Board } from '../games/Board.js';
+import { HumanBoard } from '../games/HumanBoard.js';
+import { playerBoard } from '../games/human-actions.js';
 import { HumanTurn } from './Human.js';
 import { requiresAutomaticOpponent } from '../../../../packages/shared/src/human-play.js';
 import { ChanceDetails, ChanceRail, ChanceToggle, useLiveChance } from '../games/Chance.js';
@@ -308,9 +310,9 @@ export function MatchPage({ sounds }: { sounds?: boolean }) {
           <div className={'stage-inner game-' + session.game}>
             <PlayerBar match={match} seat={top} chance={probability?.[top]} showChance={showChance} stale={!live.current}/>
             <div className={'spectator-board' + (showChance ? ' has-chance' : '')}><ChanceRail live={live} top={top}/>
-              <Board key={session.id} game={session.game} state={session.spectatorBoard ?? session.board} flip={effectiveFlip} interactive={!humanMatch && session.result.status === 'ongoing'}
+              {human?.decision&&human.legal?<HumanBoard key={human.decision.id} game={session.game} state={playerBoard(session.game,session.board,human.seat,human.privateState)} flip={effectiveFlip} legal={human.legal} selected={selected} select={selectMove} previous={match.events.at(-2)?.board} effect={arrival && { sequence: arrival.sequence, actions: arrival.events, actorSeat: arrival.actor === session.seats[0] ? 0 : 1, won: arrival.result.status === 'win' && arrival.result.reasonCode === 'LINE' }}/>:<Board key={session.id} game={session.game} state={human?playerBoard(session.game,session.board,human.seat,human.privateState):session.spectatorBoard ?? session.board} flip={effectiveFlip} interactive={!humanMatch && session.result.status === 'ongoing'}
                 previous={match.events.at(-2)?.board} effect={arrival && { sequence: arrival.sequence,
-                  actions: arrival.events, actorSeat: arrival.actor === session.seats[0] ? 0 : 1, won: arrival.result.status === 'win' && arrival.result.reasonCode === 'LINE' }}/>
+                  actions: arrival.events, actorSeat: arrival.actor === session.seats[0] ? 0 : 1, won: arrival.result.status === 'win' && arrival.result.reasonCode === 'LINE' }}/>}
             </div>
             <PlayerBar match={match} seat={bottom} chance={probability?.[bottom]} showChance={showChance} stale={!live.current}/>
             {!humanMatch && <ChanceDetails live={live} sides={session.sides}/>}
