@@ -44,12 +44,10 @@ export function ChessClockFace({clock,seat,elapsed=0}:{clock:ChessClockView;seat
 const values:Record<string,number>={p:1,n:3,b:3,r:5,q:9,k:0};
 const pieceNames:Record<string,string>={p:'пешка',n:'конь',b:'слон',r:'ладья',q:'ферзь',k:'король'};
 export function CapturedPieces({captured,seat}:{captured:[string[],string[]];seat:0|1}){
-  const own=captured[seat],sum=(pieces:string[])=>pieces.reduce((n,p)=>n+(values[p.toLowerCase()]??0),0);
-  const advantage=sum(own)-sum(captured[seat===0?1:0]);
+  const own=captured[seat];
   const ordered=[...own].sort((a,b)=>(values[b.toLowerCase()]??0)-(values[a.toLowerCase()]??0));
   return <div className="chess-captured" aria-label={'Взято '+(seat===0?'белыми':'чёрными')}>
     <span className="capture-label">Взято</span>
     {ordered.length?ordered.map((code,i)=><span key={i} className="captured-piece" title={pieceNames[code.toLowerCase()]}><Piece code={code}/></span>):<span className="muted">—</span>}
-    {advantage>0&&<b className="capture-advantage" title="Разница стоимости взятых фигур">+{advantage}</b>}
   </div>;
 }

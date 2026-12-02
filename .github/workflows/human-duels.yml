@@ -27,4 +27,4 @@ jobs:
       - run: pnpm test:integration
       - run: pnpm build
       - run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm exec playwright test tests/e2e/human.spec.ts
+      - run: pnpm exec playwright test tests/e2e/human.spec.ts tests/e2e/chess-clock.spec.ts

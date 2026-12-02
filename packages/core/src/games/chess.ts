@@ -51,17 +51,44 @@ export function chessCaptures(state:GameState):[string[],string[]] {
   }
   return captured;
 }
+export function chessCaptureTimeline(snapshots:{revision:number;state:GameState}[]):Record<number,[string[],string[]]> {
+  const frames:Record<number,[string[],string[]]>={};
+  let board:Chess|undefined,initial='',history:Move[]=[],captureAt:([string[],string[]])[]=[[[],[]]];
+  for(const snapshot of snapshots){
+    const state=snapshot.state as State;
+    if(!board||initial!==state.initialFen){board=new Chess(state.initialFen);initial=state.initialFen;history=[];captureAt=[[[],[]]];}
+    let common=0;
+    while(common<history.length&&common<state.moves.length&&JSON.stringify(history[common])===JSON.stringify(state.moves[common]))common++;
+    while(history.length>common){board.undo();history.pop();captureAt.pop();}
+    for(const move of state.moves.slice(common)){
+      const applied=board.move(move),prev=captureAt.at(-1)!;
+      const next:[string[],string[]]=[[...prev[0]],[...prev[1]]];
+      if(applied.captured)next[applied.color==='w'?0:1].push(applied.color==='w'?applied.captured:applied.captured.toUpperCase());
+      history.push(move);captureAt.push(next);
+    }
+    frames[snapshot.revision]=captureAt.at(-1)!;
+  }
+  return frames;
+}
 export function chessMovesMade(state:GameState,seat:0|1) {
   const n=(state as State).moves.length;
   return seat===0?Math.ceil(n/2):Math.floor(n/2);
 }
 export function chessFlagResult(state:GameState,flagged:0|1) {
   const board=new Chess((state as State).fen), opponent=flagged===0?'b':'w';
-  const hasNonKing=board.board().flat().some(piece=>piece?.color===opponent&&piece.type!=='k');
-  // Bare king cannot ever mate; standard dead material is a draw. For more
-  // complex positions use the conservative material rule rather than claiming
-  // to solve the general FIDE helpmate reachability problem.
-  return !hasNonKing||board.isInsufficientMaterial()?draw('CHESS_FLAG_DRAW'):win(state.players[other(flagged)],'CHESS_FLAG_FALL');
+  const pieces=board.board().flat().filter(piece=>piece!==null);
+  const winnerPieces=pieces.filter(piece=>piece.color===opponent&&piece.type!=='k');
+  // Article 6.9: no win if the non-flagging side cannot deliver any possible
+  // mate. These material cases are provably dead; arbitrary blocked positions
+  // may need an arbiter and are outside the engine's material adjudication.
+  const bare=winnerPieces.length===0;
+  const onlyOneKnight=winnerPieces.length===1&&winnerPieces[0].type==='n';
+  const enemyMaterial=pieces.filter(piece=>piece.color!==opponent&&piece.type!=='k');
+  const knightCannotMate=onlyOneKnight&&enemyMaterial.every(piece=>piece.type==='q');
+  const bishops=pieces.filter(piece=>piece.type==='b');
+  const onlySameColorBishops=winnerPieces.length>0&&winnerPieces.every(piece=>piece.type==='b')&&
+    !pieces.some(piece=>piece.type==='p'||piece.type==='n')&&new Set(bishops.map(piece=>(piece.square.charCodeAt(0)+Number(piece.square[1]))%2)).size<=1;
+  return bare||knightCannotMate||onlySameColorBishops||board.isInsufficientMaterial()?draw('CHESS_FLAG_DRAW'):win(state.players[other(flagged)],'CHESS_FLAG_FALL');
 }
 
 export const chess = defineGame({

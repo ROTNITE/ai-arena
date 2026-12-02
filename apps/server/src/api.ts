@@ -36,9 +36,9 @@ const csvValue = (value: unknown) => {
   const text = String(value ?? '');
   return '"' + (/^[=+\-@\t\r]/.test(text) ? "'" : '') + text.replaceAll('"', '""') + '"';
 };
-export function createServer(options: { store?: Store; logging?: boolean; staticRoot?: string; desktop?: ArenaDesktop; chatApis?:ChatApis } = {}) {
+export function createServer(options: { store?: Store; logging?: boolean; staticRoot?: string; desktop?: ArenaDesktop; chatApis?:ChatApis; clockNow?:()=>number } = {}) {
   const store = options.store ?? openStore();
-  const arena = new Arena(store);
+  const arena = new Arena(store,options.clockNow);
   if (!options.store) arena.seedCatalog();
   const exports = new ExportJobs(store);
   const evaluation = new EvaluationController();

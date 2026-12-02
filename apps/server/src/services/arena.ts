@@ -2,7 +2,7 @@ import { randomUUID as id } from 'node:crypto';
 import { z } from 'zod';
 import { ActionError, draw, win, type GameId, type GameResult, type GameState, type Pair } from '../../../../packages/core/src/game.js';
 import { games } from '../../../../packages/core/src/registry.js';
-import { chessPgn, chessCaptures, chessFlagResult, chessMovesMade } from '../../../../packages/core/src/games/chess.js';
+import { chessPgn, chessCaptures, chessCaptureTimeline, chessFlagResult, chessMovesMade } from '../../../../packages/core/src/games/chess.js';
 import { attachChessClock, chessRatingKey, getChessControl, type ChessClockView } from '../../../../packages/core/src/chess-clock.js';
 import { ChessClocks } from './chess-clocks.js';
 import { bracket, roundRobin, standings, swiss, type Slots } from '../../../../packages/core/src/tournament.js';
@@ -807,10 +807,6 @@ export class Arena {
     });
     return this.match(matchId,false);
   }
-  chessDeadline(matchId:string){
-    const session=this.latest(matchId),clock=session&&this.chessClocks.read(session.id);
-    return clock?.running?Math.max(1,Math.ceil(clock.remainingMs[clock.activeSeat])):undefined;
-  }
   chessClockSnapshot(sessionId:string){return this.chessClocks.read(sessionId);}
   chessVerification(matchId:string,waiting:boolean){
     this.store.transaction(()=>{
@@ -1303,10 +1299,13 @@ export class Arena {
     const session = this.publicSession(row);
     const players = this.entrants(match.tournament_id);
     const initial = game.getPublicState(game.deserialize(fromJson(row.initial_state)));
-    const chessCaptureFrames:Record<number,[string[],string[]]>|undefined=row.game_id==='chess'?{}:undefined;
-    if(chessCaptureFrames)for(const snapshot of this.store.all<{revision:number;state:string;hash:string}>('SELECT revision,state,hash FROM state_snapshots WHERE session_id=? ORDER BY revision',key)){
-      if(hash(snapshot.state)!==snapshot.hash)continue;
-      try{chessCaptureFrames[snapshot.revision]=chessCaptures(game.deserialize(fromJson(snapshot.state)));}catch{/* preserve readable historical frames */}
+    let chessCaptureFrames:Record<number,[string[],string[]]>|undefined;
+    if(row.game_id==='chess'){
+      const snapshots=this.store.all<{revision:number;state:string;hash:string}>('SELECT revision,state,hash FROM state_snapshots WHERE session_id=? ORDER BY revision',key).flatMap(snapshot=>{
+        if(hash(snapshot.state)!==snapshot.hash)return [];
+        try{return [{revision:snapshot.revision,state:game.deserialize(fromJson(snapshot.state))}];}catch{return [];}
+      });
+      try{chessCaptureFrames=chessCaptureTimeline(snapshots);}catch{/* keep readable public replay */}
     }
     // Reconstruct viewer frames from the corresponding historical snapshot, not the final state.
     // The public replay and stored event hashes remain unchanged.
