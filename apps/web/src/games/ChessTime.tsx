@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { chessTimePresets,chessControlKey,chessControlLabel,chessCategory,type ChessTimeControl,type ChessClockView } from '../../../../packages/core/src/chess-clock.js';
+import { chessTimePresets,chessControlKey,chessControlLabel,chessCategory,automaticTurnLimit,type ChessTimeControl,type ChessClockView } from '../../../../packages/core/src/chess-clock.js';
 import { Piece } from './pieces.js';
 
 const presetControl=(p:typeof chessTimePresets[number]):ChessTimeControl=>({baseSeconds:p.baseSeconds,incrementSeconds:p.incrementSeconds,...(p.stage?{stage:p.stage}:{})});
@@ -11,7 +11,7 @@ export function ChessTimeSettings({control,change}:{control?:ChessTimeControl;ch
   const [custom,setCustom]=useState(false);
   const preset=control&&chessTimePresets.find(p=>chessControlKey(p)===chessControlKey(control));
   const mode=!control?'off':custom||!preset?'custom':preset.id;
-  const set=(id:string)=>{setCustom(id==='custom');change(id==='off'?undefined:id==='custom'?control??{baseSeconds:600,incrementSeconds:0}:presetChessControl(id));};
+  const set=(id:string)=>{setCustom(id==='custom');const next=id==='off'?undefined:id==='custom'?control??{baseSeconds:600,incrementSeconds:0}:presetChessControl(id);change(next?{...next,autoPauseSeconds:control?.autoPauseSeconds}:undefined);};
   return <section className="chess-time-settings">
     <h3>Шахматный контроль времени</h3>
     <label>Режим шахмат<select aria-label="Шахматный контроль времени" value={mode} onChange={e=>set(e.target.value)}>
@@ -27,7 +27,7 @@ export function ChessTimeSettings({control,change}:{control?:ChessTimeControl;ch
       {control.stage&&<><label>После ходов каждого игрока<input type="number" min={10} max={100} value={control.stage.afterMoves} onChange={e=>change({...control,stage:{...control.stage!,afterMoves:bound(e.target.value,10,100)}})}/></label>
         <label>Добавить времени, с<input type="number" min={1} max={10800} value={control.stage.bonusSeconds} onChange={e=>change({...control,stage:{...control.stage!,bonusSeconds:bound(e.target.value,1,10800)}})}/></label></>}
     </div>}
-    {control?<><strong>{chessCategory(control)} · {chessControlLabel(control)}</strong><small>Общий банк на каждого игрока. Часы стартуют после подключения автоигры или по кнопке; в ручном режиме отсчёт начинается также при копировании первого запроса. Передача и генерация входят в время. Инкремент начисляется только за легальный ход. Модели получают остатки обоих игроков и рекомендуемый бюджет на ход.</small><small>Для пули и блица разумно выбирать быстрый Effort. Выбранный вариант модели не заменяется автоматически.</small></>:<small>Обычная партия без ограничения времени. Существующий ручной таймер ответа — отдельная настройка для турниров.</small>}
+    {control?<><label>Предел непрерывного ожидания ИИ<select aria-label="Предел ожидания модели" value={automaticTurnLimit(control)} onChange={e=>change({...control,autoPauseSeconds:Number(e.target.value)})}>{Array.from(new Set([30,60,120,180,300,600,0,automaticTurnLimit(control)])).map(n=><option key={n} value={n}>{n?n+' с · затем пауза':'Без отдельного предела'}</option>)}</select></label><small>Предел автоигры не заменяет шахматные часы. По умолчанию после 120 секунд без принятого хода запрос останавливается и матч ставится на паузу с оставшимся банком. При проверке человека часы временно замораживаются.</small><strong>{chessCategory(control)} · {chessControlLabel(control)}</strong><small>Общий банк на каждого игрока. Часы стартуют после подключения автоигры или по кнопке; в ручном режиме отсчёт начинается также при копировании первого запроса. Передача и генерация входят в время. Инкремент начисляется только за легальный ход. Модели получают остатки обоих игроков и рекомендуемый бюджет на ход.</small><small>Для пули и блица разумно выбирать быстрый Effort. Выбранный вариант модели не заменяется автоматически.</small></>:<small>Обычная партия без ограничения времени. Существующий ручной таймер ответа — отдельная настройка для турниров.</small>}
   </section>;
 }
 export function formatChessClock(ms:number){

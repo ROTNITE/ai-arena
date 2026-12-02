@@ -114,6 +114,7 @@ async function bodyText(response: Response) {
 
 type MoveRequest = {
   chatId: string; modelId: string; prompt: string; signal: AbortSignal;
+  preparePrompt?:()=>string;
   onChallenge: (challenge: DesktopNotice) => void;
   onTrace?: (event: TraceInput) => void;
 };
@@ -334,9 +335,11 @@ export class ArenaDesktop {
     input.onTrace?.({kind:'memory_ready'});
     const watch = watchDesktop(input.signal,this.deadlines);
     try {
+      const prompt=input.preparePrompt?.()??input.prompt;
+      input.signal.throwIfAborted();
       input.onTrace?.({kind:'chat_dispatch'});
       const response = await this.api('/api/chat', watch.signal, {
-        chat_id: input.chatId, model_id: input.modelId, message: input.prompt, mode: 'direct', modality: 'text', tools: false,
+        chat_id: input.chatId, model_id: input.modelId, message: prompt, mode: 'direct', modality: 'text', tools: false,
       },input.onTrace);
       return await desktopReply(response, {...input,onChallenge:value=>{watch.challenge(value);input.onChallenge(value);}},watch);
     } catch (error) {

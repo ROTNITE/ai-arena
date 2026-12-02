@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { ActionError, draw, win, type GameId, type GameResult, type GameState, type Pair } from '../../../../packages/core/src/game.js';
 import { games } from '../../../../packages/core/src/registry.js';
 import { chessPgn, chessCaptures, chessFlagResult, chessMovesMade } from '../../../../packages/core/src/games/chess.js';
-import { attachChessClock, chessControlKey, getChessControl, type ChessClockView } from '../../../../packages/core/src/chess-clock.js';
+import { attachChessClock, chessRatingKey, getChessControl, type ChessClockView } from '../../../../packages/core/src/chess-clock.js';
 import { ChessClocks } from './chess-clocks.js';
 import { bracket, roundRobin, standings, swiss, type Slots } from '../../../../packages/core/src/tournament.js';
 import { shuffle } from '../../../../packages/core/src/random.js';
@@ -41,7 +41,7 @@ type Packet = { text: string; continuation?: string; hash: string; stateHash: st
 type Round = { id: string; number: number; label: string | null };
 const finished = (status: string) => ['COMPLETED', 'FORFEITED', 'BYE'].includes(status);
 const isActive = (status: string) => status === 'ACTIVE';
-const ratingMode=(config:TournamentConfig)=>{const control=config.game==='chess'?getChessControl(config.gameConfig):undefined;return measurementMode(config.fairness)+(control?'/CHESS_CLOCK/'+chessControlKey(control):'');};
+const ratingMode=(config:TournamentConfig)=>{const control=config.game==='chess'?getChessControl(config.gameConfig):undefined;return measurementMode(config.fairness)+(control?'/CHESS_CLOCK/'+chessRatingKey(control):'');};
 const eloDelta = (left: number, right: number, score: number) => 32 * (score - 1 / (1 + 10 ** ((right - left) / 400)));
 type RatingGroup = { game_id: string; ruleset: string; mode: string };
 type EntrantSnapshot = Participant & { effort?: Effort };
@@ -63,7 +63,7 @@ export class Arena {
   private readonly chessClocks:ChessClocks;
   constructor(readonly store: Store,clockNow:()=>number=()=>performance.now()) {
     this.chessClocks=new ChessClocks(store,clockNow);
-    if(this.chessClocks.runningIds().length)store.transaction(()=>this.chessClocks.recover());
+    if(this.chessClocks.supported)store.transaction(()=>this.chessClocks.recover());
     if (Number(store.get<{user_version:number}>('PRAGMA user_version')?.user_version)>=4 &&
       !store.get("SELECT 1 FROM settings WHERE key='elo-by-effort-v4'")) {
       store.transaction(()=>{
@@ -811,17 +811,28 @@ export class Arena {
     const session=this.latest(matchId),clock=session&&this.chessClocks.read(session.id);
     return clock?.running?Math.max(1,Math.ceil(clock.remainingMs[clock.activeSeat])):undefined;
   }
-  freshClockPacket(decisionId:string,text:string){
+  chessClockSnapshot(sessionId:string){return this.chessClocks.read(sessionId);}
+  chessVerification(matchId:string,waiting:boolean){
+    this.store.transaction(()=>{
+      const match=this.mrow(matchId),session=this.latest(matchId);
+      if(!session||session.status!=='IN_PROGRESS'||match.status!=='IN_PROGRESS'||!isActive(this.trow(match.tournament_id).status))return;
+      const clock=this.chessClocks.read(session.id);if(!clock?.started)return;
+      if(waiting&&clock.running){
+        if(this.flagChess(session,match,this.matchConfig(this.trow(match.tournament_id),matchId),clock))return;
+        this.chessClocks.pause(session.id);this.matchEvent(matchId,'CHESS_CLOCK_VERIFICATION_PAUSE',{sessionId:session.id});
+      }else if(!waiting&&!clock.running){this.resumeChessClock(matchId);this.matchEvent(matchId,'CHESS_CLOCK_VERIFICATION_RESUME',{sessionId:session.id});}
+    });
+  }
+  freshClockPacket(decisionId:string,text:string,automatic=false){
     const decision=need(this.store.get<DRow>('SELECT * FROM decisions WHERE id=?',decisionId));
     const session=this.srow(decision.session_id),clock=this.chessClocks.read(session.id);
     if(!clock)return text;
     const state=this.state(session),seat=state.players.indexOf(decision.actor) as 0|1;
-    return attachChessClock(text,clock,seat,chessMovesMade(state,seat));
+    return attachChessClock(text,clock,seat,chessMovesMade(state,seat),automatic);
   }
   // Called in a transaction. The exact same check is used on submission and
   // by the independent watchdog: no late response can beat a flag fall.
-  private flagChess(session:SRow,match:MRow,config: TournamentConfig){
-    const clock=this.chessClocks.read(session.id);
+  private flagChess(session:SRow,match:MRow,config: TournamentConfig,clock=this.chessClocks.read(session.id)){
     if(!clock||session.status!=='IN_PROGRESS'||clock.remainingMs[clock.activeSeat]>0)return false;
     const decision=this.decision(session.id);if(!decision)return false;
     const previous=this.state(session),result=chessFlagResult(previous,clock.activeSeat);
@@ -1085,7 +1096,7 @@ export class Arena {
       }
       if ((config.fairness.sourceConfirmationRequired||!!chatProfile(actor.chatProfileId)) && !origin && (!sourceConfirmed || !chatUsed)) return ignore('SOURCE_CONFIRMATION_REQUIRED');
       const chessClock=this.chessClocks.read(session.id);
-      if(chessClock&&this.flagChess(session,match,config))return {accepted:false,code:'CHESS_FLAG_FALL',remaining:0};
+      if(chessClock&&this.flagChess(session,match,config,chessClock))return {accepted:false,code:'CHESS_FLAG_FALL',remaining:0};
       if(chessClock&&!chessClock.running)throw conflict('Сначала запустите шахматные часы.','CHESS_CLOCK_NOT_STARTED');
       const timer = config.fairness.timingMode === 'ON' ? this.timerState(decision) : null;
       if (timer && timer.state !== 'received') throw conflict('Сначала отметьте получение ответа.', 'TIMER_REQUIRED');
