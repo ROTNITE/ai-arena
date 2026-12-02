@@ -6,7 +6,7 @@ export const chessTimeControlSchema=z.strictObject({
   stage:z.strictObject({afterMoves:z.number().int().min(10).max(100),bonusSeconds:z.number().int().min(1).max(10800)}).optional(),
 });
 export type ChessTimeControl=z.infer<typeof chessTimeControlSchema>;
-export type ChessClockView={control:ChessTimeControl;remainingMs:[number,number];activeSeat:0|1;running:boolean};
+export type ChessClockView={control:ChessTimeControl;remainingMs:[number,number];activeSeat:0|1;running:boolean;started:boolean};
 export const chessTimePresets = [
   {id:'hyper-15',group:'Гиперпуля',baseSeconds:15,incrementSeconds:0},
   {id:'hyper-30',group:'Гиперпуля',baseSeconds:30,incrementSeconds:0},
@@ -70,7 +70,7 @@ export function clockPrompt(clock:ChessClockView,seat:0|1,movesMade:number) {
     'RECOMMENDED_MOVE_BUDGET_MS: '+b.targetMs,
     'ESTIMATED_MOVES_TO_BUDGET: '+b.movesToBudget,
     ...(clock.control.stage?['STAGE_BONUS: '+clock.control.stage.bonusSeconds*1000+' ms after '+clock.control.stage.afterMoves+' legal moves by your side; YOUR_MOVES_DONE: '+movesMade]:[]),
-    'Часы уже идут на твоём ходу. Время подготовки, передачи и генерации входит в остаток. Это снимок на момент формирования пакета, а не новый лимит на каждый ход.',
+    (clock.running?'Часы уже идут на твоём ходу.':'Часы ещё не запущены или приостановлены; перед отправкой запрос следует обновить.')+' Время подготовки, передачи и генерации входит в остаток после старта. Это снимок, а не новый лимит на каждый ход.',
     'Распределяй общий банк на будущие ходы. Выбери легальный ход и верни ACTION как можно раньше. Не расходуй весь банк на один глубокий анализ; при цейтноте немедленно выбирай разумный легальный ход. Не печатай цепочку рассуждений.',
     'Целевой бюджет — рекомендация, не гарантированное время генерации. После исчерпания общего банка сервер присудит исход по времени; инкремент начисляется только после принятого шахматного хода.',
     ...(b.hardLimitMs<=15000?['ЦЕЙТНОТ: меньше 15 секунд. Не начинай длинный анализ, сразу отправь ход.']:[]),

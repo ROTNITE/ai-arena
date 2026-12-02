@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { ActionError, draw, win, type GameId, type GameResult, type GameState, type Pair } from '../../../../packages/core/src/game.js';
 import { games } from '../../../../packages/core/src/registry.js';
 import { chessPgn, chessCaptures, chessFlagResult, chessMovesMade } from '../../../../packages/core/src/games/chess.js';
-import { attachChessClock, chessControlKey, getChessControl } from '../../../../packages/core/src/chess-clock.js';
+import { attachChessClock, chessControlKey, getChessControl, type ChessClockView } from '../../../../packages/core/src/chess-clock.js';
 import { ChessClocks } from './chess-clocks.js';
 import { bracket, roundRobin, standings, swiss, type Slots } from '../../../../packages/core/src/tournament.js';
 import { shuffle } from '../../../../packages/core/src/random.js';
@@ -34,7 +34,7 @@ type MRow = { id: string; tournament_id: string; round_id: string; slot: number;
 type SRow = { id: string; match_id: string; game_index: number; game_id: GameId; ruleset_version: string; adapter_version: string;
   seed: string; status: string; revision: number; initial_state: string; state: string; result: string | null; created_at: string };
 type DRow = { id: string; session_id: string; revision: number; actor: string; packet: string; attempts: number; status: string; copied_at: string | null };
-type Event = { sequence: number; actor: string; events: unknown[]; say: string; board: Record<string, unknown>; result: GameResult; at: string };
+type Event = { sequence: number; actor: string; events: unknown[]; say: string; board: Record<string, unknown>; result: GameResult; at: string; chessClock?:ChessClockView };
 type MatchResult = { winnerId: string | null; method: 'normal' | 'technical' | 'bye' | 'seed_tiebreak'; draw: boolean };
 type Packet = { text: string; continuation?: string; hash: string; stateHash: string; viewHash: string; rulesHash: string;
   protocolVersion: string; templateVersion: string; adapterVersion: string };
@@ -598,9 +598,16 @@ export class Arena {
     const row = this.trow(key);
     if (row.status !== (resume ? 'PAUSED' : 'ACTIVE')) throw conflict('Этот переход недоступен.');
     this.store.transaction(() => {
-      if (!resume) for (const match of this.matches(key)) this.interruptTimer(match.id);
+      if(!resume)for(const match of this.matches(key)){
+        const session=this.latest(match.id);
+        if(match.status==='IN_PROGRESS'&&session?.status==='IN_PROGRESS'&&this.flagChess(session,match,this.matchConfig(row,match.id)))continue;
+        this.interruptTimer(match.id);
+      }
+      if(this.trow(key).status==='COMPLETED')return;
       this.store.run('UPDATE tournaments SET status=? WHERE id=?', resume ? 'ACTIVE' : 'PAUSED', key);
-      if(resume)for(const match of this.matches(key))if(match.status==='IN_PROGRESS')this.resumeChessClock(match.id);
+      if(resume)for(const match of this.matches(key))if(match.status==='IN_PROGRESS'){
+        const session=this.latest(match.id);if(session&&this.chessClocks.read(session.id)?.started)this.resumeChessClock(match.id);
+      }
       this.audit('tournament', key, resume ? 'RESUMED' : 'PAUSED', {});
     });
     return this.tournament(key);
@@ -716,9 +723,10 @@ export class Arena {
         if (!reason) throw conflict('Укажите причину возобновления после инцидента.', 'INCIDENT_PENDING');
         this.matchEvent(key, 'INCIDENT_RESOLVED', { reason, resolution: 'KEEP_ACCEPTED_ACTION' });
       }
+      if(!resume&&session?.status==='IN_PROGRESS'&&this.flagChess(session,match,this.matchConfig(this.trow(match.tournament_id),key)))return;
       if (!resume) this.interruptTimer(key);
       this.store.run('UPDATE matches SET status=? WHERE id=?', resume ? 'IN_PROGRESS' : 'PAUSED', key);
-      if(resume&&isActive(this.trow(match.tournament_id).status))this.resumeChessClock(key);
+      if(resume&&session&&this.chessClocks.read(session.id)?.started&&isActive(this.trow(match.tournament_id).status))this.resumeChessClock(key);
       this.matchEvent(key, resume ? 'RESUMED' : 'PAUSED');
     });
     return this.match(key);
@@ -789,6 +797,16 @@ export class Arena {
     this.store.run('INSERT INTO decisions VALUES (?,?,?,?,?,?,?,NULL,?)', decisionId, session.id, session.revision, actor, json(packet), attempts, 'OPEN', timestamp());
   }
   private resumeChessClock(matchId:string){const session=this.latest(matchId);if(session?.status==='IN_PROGRESS')this.chessClocks.resume(session.id,this.state(session).turn);}
+  startChessClock(matchId:string){
+    this.store.transaction(()=>{
+      const match=this.mrow(matchId),session=this.latest(matchId);
+      if(!session||session.status!=='IN_PROGRESS'||match.status!=='IN_PROGRESS'||!isActive(this.trow(match.tournament_id).status))throw conflict('Часы недоступны в текущем состоянии.');
+      const clock=this.chessClocks.read(session.id);
+      if(!clock)return;
+      if(!clock.running){this.resumeChessClock(matchId);this.matchEvent(matchId,'CHESS_CLOCK_STARTED',{sessionId:session.id,remainingMs:clock.remainingMs});}
+    });
+    return this.match(matchId,false);
+  }
   chessDeadline(matchId:string){
     const session=this.latest(matchId),clock=session&&this.chessClocks.read(session.id);
     return clock?.running?Math.max(1,Math.ceil(clock.remainingMs[clock.activeSeat])):undefined;
@@ -825,7 +843,14 @@ export class Arena {
       if(!this.expireChessClock(session.match_id))this.chessClocks.checkpoint(key);
     }
   }
-  freezeChessClocks(){for(const key of this.chessClocks.runningIds())this.chessClocks.pause(key);}
+  freezeChessClocks(){
+    this.tickChessClocks();
+    this.store.transaction(()=>{for(const key of this.chessClocks.runningIds()){
+      const session=this.srow(key);this.chessClocks.pause(key);
+      this.store.run("UPDATE matches SET status='PAUSED' WHERE id=? AND status='IN_PROGRESS'",session.match_id);
+      this.matchEvent(session.match_id,'CHESS_CLOCK_SHUTDOWN',{sessionId:key});
+    }});
+  }
   currentDecision(matchId: string) {
     const match = this.mrow(matchId);
     const session = this.latest(matchId);
@@ -869,8 +894,14 @@ export class Arena {
       this.store.run('UPDATE decisions SET copied_at=COALESCE(copied_at,?) WHERE id=?', timestamp(), key);
       if (recovery) this.matchEvent(this.srow(decision.session_id).match_id, 'RECOVERY_PACKET', { decision: key, actor: decision.actor });
     });
-    const session=this.srow(decision.session_id);
-    return { ok: true, ...(this.chessClocks.read(session.id)?{decision:this.visibleDecision(session.match_id)}:{}) };
+    const session=this.srow(decision.session_id),clock=this.chessClocks.read(session.id);
+    if(!clock)return {ok:true};
+    const visible=this.visibleDecision(session.match_id);
+    if(!visible||visible.id!==key)return {ok:true,decision:null};
+    if(!clock.running)this.startChessClock(session.match_id);
+    const current=this.visibleDecision(session.match_id);
+    if(current)this.matchEvent(session.match_id,'CHESS_CLOCK_PACKET_COPIED',{decision:key,remainingMs:this.chessClocks.read(session.id)?.remainingMs,packetHash:current.packet.hash});
+    return {ok:true,decision:current};
   }
   correct(matchId: string, reason: string) {
     return this.store.transaction(() => {
@@ -1055,6 +1086,7 @@ export class Arena {
       if ((config.fairness.sourceConfirmationRequired||!!chatProfile(actor.chatProfileId)) && !origin && (!sourceConfirmed || !chatUsed)) return ignore('SOURCE_CONFIRMATION_REQUIRED');
       const chessClock=this.chessClocks.read(session.id);
       if(chessClock&&this.flagChess(session,match,config))return {accepted:false,code:'CHESS_FLAG_FALL',remaining:0};
+      if(chessClock&&!chessClock.running)throw conflict('Сначала запустите шахматные часы.','CHESS_CLOCK_NOT_STARTED');
       const timer = config.fairness.timingMode === 'ON' ? this.timerState(decision) : null;
       if (timer && timer.state !== 'received') throw conflict('Сначала отметьте получение ответа.', 'TIMER_REQUIRED');
       const timedOut = echoedId !== null && timer !== null && timer.elapsed > config.fairness.seconds;
@@ -1124,7 +1156,8 @@ export class Arena {
     const game = games[session.game_id];
     const state = json(game.serialize(next));
     const after = hash(state);
-    const event: Event = { sequence, actor: decision.actor, events, say, board: game.getPublicState(next), result: next.result, at };
+    const chessClock=this.chessClocks.read(session.id);
+    const event: Event = { sequence, actor: decision.actor, events, say, board: game.getPublicState(next), result: next.result, at,...(chessClock?{chessClock}:{}) };
     this.store.run('INSERT INTO game_events VALUES (?,?,?,?,?,?,?,?)', id(), session.id, sequence, decision.actor, json(event), hash(session.state), after, at);
     this.store.run('INSERT INTO state_snapshots VALUES (?,?,?,?,?,?)', id(), session.id, sequence, state, after, at);
     this.store.run('UPDATE game_sessions SET state=?,revision=?,status=?,result=? WHERE id=?', state, sequence,

@@ -224,6 +224,7 @@ export function createServer(options: { store?: Store; logging?: boolean; static
     return arena.abortMatch(manualMatch(request), reason);
   });
   app.post(prefix + '/matches/:id/recovery-mode', request => arena.switchContext(manualMatch(request)));
+  app.post(prefix + '/matches/:id/chess-clock/start', request => arena.startChessClock(manualMatch(request)));
   app.post(prefix + '/matches/:id/timer-start', request => arena.timer(manualMatch(request), 'start'));
   app.post(prefix + '/matches/:id/timer-received', request => arena.timer(manualMatch(request), 'received'));
   app.post(prefix + '/matches/:id/correct', request => {

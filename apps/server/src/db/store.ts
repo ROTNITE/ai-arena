@@ -81,7 +81,8 @@ CREATE TABLE chess_clocks (
   white_ms INTEGER NOT NULL CHECK(white_ms>=0),
   black_ms INTEGER NOT NULL CHECK(black_ms>=0),
   seat INTEGER NOT NULL CHECK(seat IN (0,1)),
-  running INTEGER NOT NULL CHECK(running IN (0,1))
+  running INTEGER NOT NULL CHECK(running IN (0,1)),
+  started INTEGER NOT NULL CHECK(started IN (0,1))
 );
 CREATE INDEX chess_clocks_running ON chess_clocks(running);
 `];

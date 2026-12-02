@@ -141,9 +141,8 @@ export class Autoplay {
     for(const job of jobs) this.stop(job.state.matchId);
     await Promise.allSettled(jobs.map(job=>job.promise));
   }
-  private async playProvider(job:Job,match:Match,decision:Decision,profile:ChatProfile,name:string) {
+  private async playProvider(job:Job,match:Match,decision:Decision,profile:ChatProfile,name:string,signal:AbortSignal) {
     const session=match.session!;
-    const signal=job.controller.signal;
     const trace=this.trace(job,{kind:'move',sessionId:session.id,decisionId:decision.id,
       modelId:reportModel(profile.id),revision:decision.revision,game:session.game,contextMode:decision.contextMode,transport:'official_chat_api'});
     job.piece=trace;
@@ -154,7 +153,7 @@ export class Autoplay {
     const fast=job.state.profile==='fast'&&!decision.correction;
     const shortened=fast&&history.length>0&&!!decision.packet.continuation;
     const source=shortened ? decision.packet.continuation! : full;
-    const prompt=fast ? cacheReadyPacket(source,session.game==='chess'):source;
+    const prompt=this.arena.freshClockPacket(decision.id,fast ? cacheReadyPacket(source,session.game==='chess'):source);
     const kind:PacketKind=decision.correction?'correction':shortened?'fast_continuation':fast?'fast_full':'full';
     const sentHash=digest(prompt);
     trace.add({kind:'packet_selected',packet:kind,sha256:sentHash,bytes:Buffer.byteLength(prompt),baselineBytes:Buffer.byteLength(full),request:1});
@@ -179,9 +178,9 @@ export class Autoplay {
     job.life=life;
     let final:'completed'|'paused'|'stopped'='paused';
     let activeDesktopModelId: string | undefined;
-    const checkSession=async(trace:TurnTrace, refresh=false)=>{
+    const checkSession=async(trace:TurnTrace, refresh=false,requestSignal=signal)=>{
       trace.add({kind:'status_start'});
-      const status=await this.client().checkSession(signal,refresh);
+      const status=await this.client().checkSession(requestSignal,refresh);
       trace.add({kind:'status_ready'});
       return status;
     };
@@ -218,6 +217,13 @@ export class Autoplay {
           job.context.clear();
           this.update(job,{boardTick:job.state.boardTick+1});
         }
+        if(match.session?.chessClock&&!match.session.chessClock.running)match=this.arena.startChessClock(key);
+        // Refresh before reading the open decision; the watchdog may have
+        // adjudicated a flag during the preceding connection/transport step.
+        if(match.session?.chessClock)this.arena.expireChessClock(key);
+        const checked=this.arena.match(key,false);
+        if(checked.session?.status==='COMPLETED'){match=checked;continue;}
+        match=checked;
         const decision=this.arena.currentDecision(key);
         if(!decision || match.status!=='IN_PROGRESS' || !match.session) throw new ArenaError(409,'DESKTOP_DECISION','Нет открытого решения для автоигры.');
         const player=match.participants.find(person=>person.entrantId===decision.actor)!;
@@ -234,11 +240,15 @@ export class Autoplay {
           match = next;
           continue;
         }
+        const deadline=this.arena.chessDeadline(key);
+        const turnSignal=deadline===undefined?signal:AbortSignal.any([signal,AbortSignal.timeout(deadline)]);
+        try {
+        const signal=turnSignal;
         const profile=apiProfile(player);
         if(profile) {
           if(!player.effort||effortKey(player.effort)!==effortKey(profile.effort))
             throw new ArenaError(422,'API_EFFORT','Effort профиля отличается от регистрации. Ход не отправлен.');
-          await this.playProvider(job,match,decision,profile,player.displayName);
+          await this.playProvider(job,match,decision,profile,player.displayName,signal);
           match=this.arena.match(key,false);
           this.update(job,{boardTick:job.state.boardTick+1});
           continue;
@@ -258,7 +268,7 @@ export class Autoplay {
           traceId:trace.id,revision:decision.revision});
         trace.add({kind:'turn_start',index:decision.attempts});
         const guard=async()=>{
-          const status=await checkSession(trace);
+          const status=await checkSession(trace,false,signal);
           if(account!==status.current_account_id) throw new DesktopError('DESKTOP_ACCOUNT_CHANGED',
             'Аккаунт Arena Desktop изменился. Ответ не принят. Когда вход завершится, продолжите автоигру в новом чате с того же хода.');
         };
@@ -291,7 +301,7 @@ export class Autoplay {
           let desktopRetried=false;
           let reportedIndex:number|undefined;
           const unoptimized=short ? decision.packet.continuation! : decision.correction ?? decision.packet.text;
-          const prompt=fast && !decision.correction ? cacheReadyPacket(unoptimized,match.session.game==='chess') : unoptimized;
+          const prompt=this.arena.freshClockPacket(decision.id,fast && !decision.correction ? cacheReadyPacket(unoptimized,match.session.game==='chess') : unoptimized);
           const base=decision.correction??decision.packet.text;
           sentKind=decision.correction?'correction':short?'fast_continuation':fast&&prompt!==unoptimized?'fast_full':'full';
           sentHash=digest(prompt);
@@ -370,6 +380,20 @@ export class Autoplay {
         trace.finish(outcome.accepted?'accepted':'rejected');
         job.piece=undefined;
         this.update(job,{boardTick:job.state.boardTick+1});
+        } catch(error) {
+          if(deadline!==undefined&&!signal.aborted){
+            this.arena.expireChessClock(key);
+            const current=this.arena.match(key,false),result=current.session?.result;
+            if(current.session?.id===match.session?.id&&result&&result.status!=='ongoing'&&['CHESS_FLAG_FALL','CHESS_FLAG_DRAW'].includes(result.reasonCode)){
+              if(job.chatId&&client){try{await client.stop(job.chatId);}catch{/* late remote result must never be accepted */}}
+              job.chatId=undefined;job.context.clear();job.piece?.add({kind:'run_close',code:'CHESS_FLAG_FALL'});job.piece?.finish('rejected');job.piece=undefined;
+              match=current;
+              this.update(job,{phase:'thinking',challenge:undefined,challengeId:undefined,stage:undefined,model:undefined,message:'Время игрока истекло.',boardTick:job.state.boardTick+1});
+              continue;
+            }
+          }
+          throw error;
+        }
       }
     } catch(error) {
       const code=codeOf(error);
