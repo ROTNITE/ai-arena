@@ -78,11 +78,11 @@ export function Dashboard() {
       <Link className={'panel mode-card tint-'+color} key={id} to={'/matches/new?game='+id}>
         <span className="mode-icon"><Icon size={22}/></span><span><strong>{title}</strong><small>{note}</small></span><ArrowUpRight className="mode-arrow" size={16}/>
       </Link>)}</div>
-    <section className="panel chess-quick"><h2>Шахматы · быстрый выбор режима</h2><div className="button-row">{[['bullet-1','Пуля 1+0'],['blitz-3-2','Блиц 3+2'],['rapid-15-10','Рапид 15+10'],['classical-90-30','Классика 90+30']].map(([id,label])=><Link className="button secondary" key={id} to={'/play?game=chess&chessTime='+id}>{label}</Link>)}</div><small>Личная партия с моделью. Другие варианты доступны в настройках шахмат.</small></section>
+    <section className="panel chess-quick"><h2>Шахматы · быстрый выбор режима</h2><div className="button-row">{[['quality-60','Качество · 60 с/ход'],['bullet-1','Пуля 1+0'],['blitz-3-2','Блиц 3+2'],['rapid-15-10','Рапид 15+10'],['classical-90-30','Классика 90+30']].map(([id,label])=><Link className="button secondary" key={id} to={'/play?game=chess&chessTime='+id}>{label}</Link>)}</div><small>Личная партия с моделью. Другие варианты доступны в настройках шахмат.</small></section>
     <div className="stats">{tiles.map(([Icon, label, value]) => <div className="panel stat" key={label}><div className="tile-icon"><Icon size={19}/></div><span>{label}</span><strong>{value ?? '—'}</strong></div>)}</div>
     <h2 className="section-title">Последние соревнования</h2>
     {data?.recent.length ? <div className="panel list">{data.recent.map(tour => <Link key={tour.id} to={'/tournaments/' + tour.id}>
-      <div className="tile-icon"><Trophy size={17}/></div><div className="grow"><strong>{tour.title}</strong><small>{tour.gameTitle} · {tour.customMatch ? "Дуэль" : formats[tour.format]}</small></div><Pill status={tour.status}/><ArrowRight size={16}/>
+      <div className="tile-icon"><Trophy size={17}/></div><div className="grow"><strong>{tour.title}</strong><small>{tour.gameTitle} · {tour.customMatch ? "Дуэль" : tour.format?formats[tour.format]:'Старый регламент'}</small>{tour.listIssue&&<small role="status">{tour.listIssue}</small>}</div><Pill status={tour.status}/><ArrowRight size={16}/>
     </Link>)}</div> : <Empty title="Арена готова к первому турниру" description="Выберите минимум две модели из каталога, игру и регламент." to="/participants" action="Открыть участников"/>}
   </>;
 }
@@ -192,8 +192,8 @@ export function TournamentList() {
       <input type="checkbox" checked={archive} onChange={e => setArchive(e.target.checked)}/>Показать архив</label></div>
     {list.loading && !list.data ? <Loading/> : visible?.length ? <div className="panel list">
       {visible.map(tour => <Link key={tour.id} to={'/tournaments/' + tour.id}><div className="tile-icon"><Trophy size={18}/></div><div className="grow"><strong>{tour.title}</strong>
-        <small>{tour.gameTitle} · {tour.customMatch ? "Дуэль" : formats[tour.format]} · BO{tour.bestOf} · {tour.entrants.length} участн.</small></div><Pill status={tour.status}/><ArrowRight size={16}/></Link>)}</div>
-      : <Empty title="Турниров пока нет" description="Создайте первый турнир и запустите сетку." to="/tournaments/new" action="Создать турнир"/>}</>;
+        <small>{tour.gameTitle} · {tour.customMatch ? "Дуэль" : tour.format?formats[tour.format]:'Старый регламент'} · {tour.bestOf?'BO'+tour.bestOf:'Регламент неизвестен'} · {tour.entrants.length} участн.</small>{tour.listIssue&&<small role="status">{tour.listIssue}</small>}</div><Pill status={tour.status}/><ArrowRight size={16}/></Link>)}</div>
+      : list.error ? <button className="button secondary" onClick={list.refresh}>Повторить загрузку</button> : <Empty title="Турниров пока нет" description="Создайте первый турнир и запустите сетку." to="/tournaments/new" action="Создать турнир"/>}</>;
 }
 
 const presets = {
@@ -467,6 +467,6 @@ export function MatchListPage() {
   return <><Head kicker="РАСПИСАНИЕ" title="Матчи" description="Запускайте пары и возвращайтесь к незавершённым партиям." actions={<><Link className="button primary" to="/play">Играть против ИИ</Link>{newMatch}</>}/><ErrorNotice>{list.error}</ErrorNotice>
     {list.data?.length ? <div className="panel list">{list.data.map(match => <Link key={match.id} to={'/matches/' + match.id}>
       <div className="tile-icon"><Swords size={17}/></div><div className="grow"><strong>{match.participants.map(p => p.displayName).join(' vs ')}</strong>
-        <small>{match.customMatch ? "Дуэль · " : ""}{match.title} · {match.gameTitle}</small></div><Pill status={match.status}/><ArrowRight size={16}/></Link>)}</div>
-      : list.loading ? <Loading/> : <Empty title="Матчей пока нет" description="Создайте отдельную дуэль или запустите турнир." to="/matches/new" action="Создать матч"/>}</>;
+        <small>{match.customMatch ? "Дуэль · " : ""}{match.title} · {match.gameTitle}</small>{match.listIssue&&<small role="status">{match.listIssue}</small>}</div><Pill status={match.status}/><ArrowRight size={16}/></Link>)}</div>
+      : list.loading ? <Loading/> : list.error ? <button className="button secondary" onClick={list.refresh}>Повторить загрузку</button> : <Empty title="Матчей пока нет" description="Создайте отдельную дуэль или запустите турнир." to="/matches/new" action="Создать матч"/>}</>;
 }

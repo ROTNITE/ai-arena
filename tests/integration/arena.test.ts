@@ -462,3 +462,39 @@ test('viewer-only puzzle progress is revision accurate and never changes public 
     }
   } finally { await app.close(); }
 });
+
+
+test('history lists keep every saved row visible when one stored tournament config fails validation',async()=>{
+  const store=openStore(':memory:');const {arena,app}=createServer({store});
+  try{
+    const players=['History A','History B'].map(name=>arena.saveParticipant({displayName:name,model:name}));
+    const make=(title:string)=>arena.createCustomMatch({title,game:'chess',entrants:players.map(p=>p.id)});
+    const old=make('Legacy match'),good=make('Current match');
+    const original=store.get<{config:string}>('SELECT config FROM tournaments WHERE id=?',old.tournamentId)!.config;
+    const damaged=JSON.stringify({...JSON.parse(original),legacyUnknown:true});
+    store.run('UPDATE tournaments SET config=? WHERE id=?',damaged,old.tournamentId);
+    for(const [path,id] of [['tournaments',old.tournamentId],['matches',old.id],['replays',old.session!.id]] as const){
+      const response=await app.inject('/api/v1/'+path);expect(response.statusCode).toBe(200);
+      const rows=response.json();expect(rows).toHaveLength(2);expect(rows.find((r:{id:string})=>r.id===id)).toMatchObject({title:'Legacy match',listIssue:expect.stringContaining('config')});
+    }
+    expect((await app.inject('/api/v1/matches/'+good.id)).statusCode).toBe(200);
+    expect((await app.inject('/api/v1/matches/'+old.id)).json()).toMatchObject({code:'STORED_CONFIG'});
+    expect((await app.inject('/api/v1/replays/'+old.session!.id+'?view=spectator')).statusCode).toBe(200);
+    expect(arena.dashboard().recent).toHaveLength(2);
+    expect(store.get<{config:string}>('SELECT config FROM tournaments WHERE id=?',old.tournamentId)?.config).toBe(damaged);
+  }finally{await app.close();}
+});
+
+test('legacy optional false markers load without rewriting stored configs or changing a game',()=>{
+  const store=openStore(':memory:');try{
+    const arena=new Arena(store);
+    const players=['Legacy A','Legacy B'].map(name=>arena.saveParticipant({displayName:name,model:name}));
+    const tour=arena.createTournament({title:'Legacy flags',game:'chess',entrants:players.map(p=>p.id)});
+    const row=store.get<{config:string}>('SELECT config FROM tournaments WHERE id=?',tour.id)!;
+    const raw=JSON.stringify({...JSON.parse(row.config),customMatch:false,humanRelay:false,humanAutomatic:false,humanSide:null});
+    store.run('UPDATE tournaments SET config=? WHERE id=?',raw,tour.id);
+    expect(arena.tournament(tour.id).customMatch).toBeUndefined();
+    expect(arena.tournaments().find(t=>t.id===tour.id)?.listIssue).toBeUndefined();
+    expect(store.get<{config:string}>('SELECT config FROM tournaments WHERE id=?',tour.id)?.config).toBe(raw);
+  }finally{store.db.close();}
+});

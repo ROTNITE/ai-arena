@@ -149,7 +149,8 @@ export class Autoplay {
     job.piece=trace;
     this.update(job,{phase:'thinking',model:name+' · '+profile.platform,transport:'official_chat_api',message:undefined,traceId:trace.id,revision:decision.revision});
     trace.add({kind:'turn_start',index:decision.attempts});
-    const history=decision.contextMode==='STATELESS_TURN'?[]:this.arena.apiHistory(session.id,decision.actor,profile.id);
+    const fresh=session.chessClock?.control.mode==='per_move'&&this.arena.qualityRetryUsed(session.id,decision.revision);
+    const history=decision.contextMode==='STATELESS_TURN'||fresh?[]:this.arena.apiHistory(session.id,decision.actor,profile.id);
     const full=decision.correction??decision.packet.text;
     const fast=job.state.profile==='fast'&&!decision.correction;
     const shortened=fast&&history.length>0&&!!decision.packet.continuation;
@@ -179,6 +180,7 @@ export class Autoplay {
     job.life=life;
     let final:'completed'|'paused'|'stopped'='paused';
     let activeDesktopModelId: string | undefined;
+    let recoveryEpoch=0;
     const checkSession=async(trace:TurnTrace, refresh=false,requestSignal=signal)=>{
       trace.add({kind:'status_start'});
       const status=await this.client().checkSession(requestSignal,refresh);
@@ -224,6 +226,7 @@ export class Autoplay {
         if(match.session?.chessClock)this.arena.expireChessClock(key);
         const checked=this.arena.match(key,false);
         if(checked.session?.status==='COMPLETED'){match=checked;continue;}
+        if(checked.status==='PAUSED'&&checked.session?.chessClock?.control.mode==='per_move')throw new ArenaError(409,'CHESS_MOVE_TIMEOUT','Лимит хода истёк. Позиция сохранена без поражения; продолжите партию.');
         match=checked;
         const decision=this.arena.currentDecision(key);
         if(!decision || match.status!=='IN_PROGRESS' || !match.session) throw new ArenaError(409,'DESKTOP_DECISION','Нет открытого решения для автоигры.');
@@ -274,7 +277,7 @@ export class Autoplay {
         // returns the same account id after a restart or partial response.
         // Within that run keep the per-player/per-game isolation unchanged.
         const chatId=uuidSeed(['ai-arena-direct-v2',job.id,match.session.id,player.entrantId,modelId,account??'',decision.contextMode,
-          decision.contextMode==='STATELESS_TURN'?decision.id:''].join('/'));
+          decision.contextMode==='STATELESS_TURN'?decision.id:'',...(recoveryEpoch?[String(recoveryEpoch)]:[])].join('/'));
         const trace=this.trace(job,{kind:'move',sessionId:match.session.id,decisionId:decision.id,modelId:reportModel(modelId),
           revision:decision.revision,game:match.session.game,contextMode:decision.contextMode,transport:'arena_desktop'});
         job.piece=trace;
@@ -409,6 +412,18 @@ export class Autoplay {
           if(clock&&!signal.aborted){
             this.arena.expireChessClock(key);
             const current=this.arena.match(key,false),result=current.session?.result;
+            if(clock.control.mode==='per_move'&&current.status==='PAUSED'&&current.session?.id===sessionId&&current.session.chessClock?.remainingMs[clock.activeSeat]===0){
+              let stopped=true;
+              if(job.chatId&&client){try{await client.stop(job.chatId);job.piece?.add({kind:'desktop_stop',code:'OK'});}catch{stopped=false;job.piece?.add({kind:'desktop_stop',code:'STOP_UNCONFIRMED'});}}
+              job.chatId=undefined;job.context.clear();
+              job.piece?.add({kind:'run_close',code:'CHESS_MOVE_TIMEOUT'});job.piece?.finish('paused');job.piece=undefined;
+              if(stopped&&!signal.aborted&&this.arena.retryQualityClock(key,sessionId,decision.revision)){
+                recoveryEpoch++;match=this.arena.match(key,false);
+                this.update(job,{phase:'retrying',challenge:undefined,challengeId:undefined,stage:undefined,message:'Лимит хода истёк. Повторяем один раз в новом чате без поражения.',boardTick:job.state.boardTick+1});
+                continue;
+              }
+              throw new ArenaError(409,'CHESS_MOVE_TIMEOUT',stopped?'Лимит хода истёк; автоматический повтор исчерпан. Позиция сохранена без поражения. Продолжите вручную.':'Не удалось подтвердить остановку запроса. Позиция сохранена; проверьте Arena Desktop.');
+            }
             if(current.session?.id===match.session?.id&&result&&result.status!=='ongoing'&&['CHESS_FLAG_FALL','CHESS_FLAG_DRAW'].includes(result.reasonCode)){
               if(job.chatId&&client){try{await client.stop(job.chatId);}catch{/* late remote result must never be accepted */}}
               job.chatId=undefined;job.context.clear();job.piece?.add({kind:'run_close',code:'CHESS_FLAG_FALL'});job.piece?.finish('rejected');job.piece=undefined;
