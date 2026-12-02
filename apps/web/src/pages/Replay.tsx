@@ -230,9 +230,9 @@ export function ReplayList() {
       <input type="date" aria-label="Начиная с даты" value={since} onChange={e => setSince(e.target.value)}/>
       <label className="check-label"><input type="checkbox" checked={exported} onChange={e => setExported(e.target.checked)}/>Экспортированные</label></div>
     {rows?.length ? <div className="panel list">{rows.map(row => <Link to={'/replays/' + row.id} key={row.id}>
-      <div className="tile-icon"><Film size={19}/></div><div className="grow"><strong>{row.names.join(' vs ')}</strong><small>{row.gameTitle} · {row.title} · Ходов {row.revision} · {new Date(row.createdAt).toLocaleDateString('ru')}</small></div>
+      <div className="tile-icon"><Film size={19}/></div><div className="grow"><strong>{row.names.join(' vs ')}</strong><small>{row.gameTitle} · {row.title} · Ходов {row.revision} · {new Date(row.createdAt).toLocaleDateString('ru')}</small>{row.listIssue&&<small role="status">{row.listIssue}</small>}</div>
       {row.exported && <small>Есть клип</small>}</Link>)}</div>
-      : list.loading ? <Loading/> : <Empty title="Нет сохранённых повторов" description="После старта партии её состояние и ходы доступны в студии."/>}
+      : list.loading ? <Loading/> : list.error ? <button className="button secondary" onClick={list.refresh}>Повторить загрузку</button> : <Empty title="Нет сохранённых повторов" description="После старта партии её состояние и ходы доступны в студии."/>}
   </>;
 }
 export function ReplayPage() {

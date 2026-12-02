@@ -9,8 +9,8 @@ export type Replay = ReturnType<Arena['replay']>;
 export type Event = Match['events'][number];
 export type GameInfo = { id: GameId; title: string; rulesetVersion: string; sides: [string, string] };
 export class ApiError extends Error {
-  constructor(public data: { message?: string; code?: string; remaining?: number }, public status: number) {
-    super(data.message ?? data.code ?? 'Не удалось выполнить запрос.');
+  constructor(public data: { message?: string; code?: string; remaining?: number;details?:{path:(string|number)[];message:string}[];requestId?:string }, public status: number) {
+    super((data.message ?? data.code ?? 'Не удалось выполнить запрос.')+(Array.isArray(data.details)&&data.details.length?' '+data.details.map(issue=>(issue.path.join('.')||'request')+': '+issue.message).join('; '):''));
   }
 }
 export async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {

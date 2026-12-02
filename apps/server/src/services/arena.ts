@@ -256,10 +256,12 @@ export class Arena {
     // Old SAY tournaments shared text. Do not silently change an ongoing series
     // or fold its historical rating into the new video-only group.
     const legacyComments = fairness.commentsEnabled ?? (fairness.speechMode !== undefined || fairness.preset !== 'STRICT');
-    return tournamentSchema.parse({ ...raw, fairness: {
+    const parsed=tournamentSchema.safeParse({ ...raw, fairness: {
       ...fairness, commentsEnabled: legacyComments,
       speechMode: fairness.speechMode ?? (legacyComments ? 'DIALOGUE' : 'REPLAY_ONLY'),
     } });
+    if(!parsed.success)throw new ArenaError(409,'STORED_CONFIG','Сохранённый регламент '+row.id+' несовместим: '+parsed.error.issues.map(issue=>(issue.path.join('.')||'config')+' ('+issue.code+')').join('; ')+'. Данные не изменены.');
+    return parsed.data;
   }
   private matchConfig(row: TRow, matchId: string) {
     const config = this.config(row);
@@ -288,8 +290,25 @@ export class Arena {
     return { id: row.id, ...config, seed, status: row.status, createdAt: row.created_at, finishedAt: row.finished_at,
       ruleset: games[config.game].rulesetVersion, gameTitle: games[config.game].title };
   }
+  // Browsing historical data must not depend on every stored ruleset passing
+  // the current strict input schema. Never use a fallback to execute a game.
+  private listedTour(row:TRow) {
+    try{return {...this.tourSummary(row),listIssue:undefined as string|undefined};}
+    catch(error){
+      let raw:Record<string,unknown>={};
+      try{const parsed=JSON.parse(row.config);if(parsed&&typeof parsed==='object'&&!Array.isArray(parsed))raw=parsed;}catch{/* show the record ID even with unreadable JSON */}
+      const game=typeof raw.game==='string'&&Object.hasOwn(games,raw.game)?raw.game as GameId:undefined;
+      const format=raw.format==='round_robin'||raw.format==='swiss'||raw.format==='single_elimination'?raw.format:undefined;
+      const entrants=this.store.all<{participant_id:string}>('SELECT participant_id FROM tournament_entrants WHERE tournament_id=? ORDER BY seed_rank',row.id).map(e=>e.participant_id);
+      return {id:row.id,title:typeof raw.title==='string'&&raw.title.trim()?raw.title.slice(0,120):'Сохранённый турнир '+row.id.slice(0,8),game,
+        gameTitle:game?games[game].title:'Неизвестная игра',status:row.status,createdAt:row.created_at,finishedAt:row.finished_at,
+        customMatch:raw.customMatch===true?true as const:undefined,humanSide:raw.humanSide===0||raw.humanSide===1||raw.humanSide==='random'?raw.humanSide:undefined,
+        format,bestOf:raw.bestOf===1||raw.bestOf===3||raw.bestOf===5?raw.bestOf:undefined,entrants,
+        listIssue:error instanceof ArenaError&&error.code==='STORED_CONFIG'?error.message:'Не удалось прочитать сохранённый регламент '+row.id+'. Данные не изменены.'};
+    }
+  }
   tournaments() {
-    return this.store.all<TRow>('SELECT * FROM tournaments ORDER BY created_at DESC,id').map(row => this.tourSummary(row));
+    return this.store.all<TRow>('SELECT * FROM tournaments ORDER BY created_at DESC,id').map(row => this.listedTour(row));
   }
   dashboard() {
     const counts = this.store.get<{ activeTournaments: number; activeMatches: number; sessions: number }>(`
@@ -298,7 +317,7 @@ export class Arena {
         (SELECT COUNT(*) FROM game_sessions) AS sessions
     `)!;
     const current = this.store.get<{ id: string }>("SELECT id FROM matches WHERE status IN ('IN_PROGRESS','PAUSED') ORDER BY rowid DESC LIMIT 1");
-    const recent = this.store.all<TRow>("SELECT * FROM tournaments WHERE status<>'ARCHIVED' ORDER BY created_at DESC,id LIMIT 5").map(row => this.tourSummary(row));
+    const recent = this.store.all<TRow>("SELECT * FROM tournaments WHERE status<>'ARCHIVED' ORDER BY created_at DESC,id LIMIT 5").map(row => this.listedTour(row));
     return { ...counts, participants: this.participants().filter(person => person.active).length, current: current?.id, recent };
   }
   tournament(key: string) {
@@ -669,13 +688,14 @@ export class Arena {
     };
   }
   private hiddenHumanSession(row: SRow) {
-    return this.config(this.trow(this.mrow(row.match_id).tournament_id)).humanSide !== undefined &&
-      !['COMPLETED', 'ABORTED'].includes(row.status);
+    if(['COMPLETED','ABORTED'].includes(row.status))return false;
+    try{return this.config(this.trow(this.mrow(row.match_id).tournament_id)).humanSide!==undefined;}
+    catch{return true;} // Unknown historical rules: never reveal private spectator state.
   }
   matchList() {
     return this.store.all<MRow>("SELECT * FROM matches WHERE status<>'BYE' ORDER BY rowid DESC").map(row => {
-      const tournament = this.tourSummary(this.trow(row.tournament_id));
-      return { ...this.matchSummary(row), title: tournament.title, game: tournament.game, gameTitle: tournament.gameTitle, customMatch: tournament.customMatch, humanSide: tournament.humanSide,
+      const tournament = this.listedTour(this.trow(row.tournament_id));
+      return { ...this.matchSummary(row), title: tournament.title, game: tournament.game, gameTitle: tournament.gameTitle, customMatch: tournament.customMatch, humanSide: tournament.humanSide,listIssue:tournament.listIssue,
         participants: this.entrants(row.tournament_id).filter(p => p.entrantId === row.a || p.entrantId === row.b) };
     });
   }
@@ -1286,8 +1306,8 @@ export class Arena {
     const exported = new Set(this.store.all<{ session_id: string }>('SELECT DISTINCT session_id FROM media_artifacts').map(row => row.session_id));
     return this.store.all<SRow>('SELECT * FROM game_sessions ORDER BY rowid DESC').map(session => {
       const match = this.mrow(session.match_id);
-      const tour = this.tourSummary(this.trow(match.tournament_id));
-      return { id: session.id, title: tour.title, game: tour.game, gameTitle: tour.gameTitle, revision: session.revision,
+      const tour = this.listedTour(this.trow(match.tournament_id));
+      return { id: session.id, title: tour.title, game: session.game_id, gameTitle: games[session.game_id]?.title??tour.gameTitle, revision: session.revision,listIssue:tour.listIssue,
         createdAt: session.created_at, exported: exported.has(session.id),
         names: this.entrants(match.tournament_id).filter(p => p.entrantId === match.a || p.entrantId === match.b).map(p => p.displayName) };
     });
@@ -1340,7 +1360,7 @@ export class Arena {
       'SELECT id,kind,created_at FROM media_artifacts WHERE session_id=? ORDER BY rowid DESC', key);
     return { schemaVersion: 1, ...session, initial, events, spectatorFrames, chessCaptureFrames, markers: markers.sort((a, b) => a.sequence - b.sequence), assets,
       players: session.seats.map(seat => ({ ...publicPlayer(players.find(player => player.entrantId === seat)!), entrantId: seat })),
-      title: this.config(this.trow(match.tournament_id)).title };
+      title: this.listedTour(this.trow(match.tournament_id)).title };
   }
   marker(key: string, sequence: number, label: string) {
     const session = this.srow(key);
