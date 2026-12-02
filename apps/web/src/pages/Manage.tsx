@@ -7,6 +7,8 @@ import { autoEffort, formatEffort } from '../../../../packages/shared/src/effort
 import type { Arena } from '../../../server/src/services/arena.js';
 import { api, download, post, useData, type GameInfo, type Tournament, type Match } from '../api.js';
 import { ChessBoard } from '../games/Board.js';
+import { ChessTimeSettings,presetChessControl } from '../games/ChessTime.js';
+import { getChessControl } from '../../../../packages/core/src/chess-clock.js';
 import { Avatar, Empty, ErrorNotice, formats, Head, Loading, Pill } from '../ui.js';
 import { ChatCatalogue } from './ChatCatalogue.js';
 import { fixedEffort } from '../../../../packages/shared/src/chat-profiles.js';
@@ -76,6 +78,7 @@ export function Dashboard() {
       <Link className={'panel mode-card tint-'+color} key={id} to={'/matches/new?game='+id}>
         <span className="mode-icon"><Icon size={22}/></span><span><strong>{title}</strong><small>{note}</small></span><ArrowUpRight className="mode-arrow" size={16}/>
       </Link>)}</div>
+    <section className="panel chess-quick"><h2>Шахматы · быстрый выбор режима</h2><div className="button-row">{[['bullet-1','Пуля 1+0'],['blitz-3-2','Блиц 3+2'],['rapid-15-10','Рапид 15+10'],['classical-90-30','Классика 90+30']].map(([id,label])=><Link className="button secondary" key={id} to={'/play?game=chess&chessTime='+id}>{label}</Link>)}</div><small>Личная партия с моделью. Другие варианты доступны в настройках шахмат.</small></section>
     <div className="stats">{tiles.map(([Icon, label, value]) => <div className="panel stat" key={label}><div className="tile-icon"><Icon size={19}/></div><span>{label}</span><strong>{value ?? '—'}</strong></div>)}</div>
     <h2 className="section-title">Последние соревнования</h2>
     {data?.recent.length ? <div className="panel list">{data.recent.map(tour => <Link key={tour.id} to={'/tournaments/' + tour.id}>
@@ -207,13 +210,15 @@ export function NewTournament({ custom = false }: { custom?: boolean }) {
   const selectedGame = gameModes.find(mode=>mode.id===new URLSearchParams(location.search).get('game'))?.id ?? 'chess';
   const preferences = useData<{ defaultPreset: keyof typeof presets; sayMaxChars: number; maxAttemptsPerDecision: number }>('/settings');
   const [form, setForm] = useState<TournamentInput>(copy?.config ?? { title: '', game: selectedGame, format: custom ? 'round_robin' : 'single_elimination', bestOf: 1, entrants: [],
-    seed: crypto.randomUUID(), seeding: 'manual' });
+    seed: crypto.randomUUID(), seeding: 'manual',...(selectedGame==='chess'?{gameConfig:{timeControl:presetChessControl(new URLSearchParams(location.search).get('chessTime'))}}:{}) });
   const [step, setStep] = useState<'rules' | 'roster'>('rules');
   const gameReady = games.data?.some(game => game.id === form.game) === true;
+  const chessControl=form.game==='chess'?getChessControl(form.gameConfig):undefined;
   const fairness: NonNullable<TournamentInput['fairness']> = {
     speechMode: 'REPLAY_ONLY', commentsEnabled: true,
     sayMaxChars: preferences.data?.sayMaxChars ?? 100, maxAttemptsPerDecision: preferences.data?.maxAttemptsPerDecision ?? 2,
     ...(form.fairness ?? presets[preferences.data?.defaultPreset ?? 'SHOWCASE']),
+    ...(chessControl?{timingMode:'OFF'}:{ }),
   };
   const [preview, setPreview] = useState<Awaited<ReturnType<Arena['preview']>>>();
   const [error, setError] = useState('');
@@ -252,11 +257,12 @@ export function NewTournament({ custom = false }: { custom?: boolean }) {
         {['RESUME_SNAPSHOT', 'PERSISTENT_CHAT', 'STATELESS_TURN'].map(value => <option key={value}>{value}</option>)}</select></label>
       <label>Seed<input value={form.seed} onChange={e => change('seed', e.target.value)} maxLength={128}/></label>
       <label>Попытки на ход<select value={fairness.maxAttemptsPerDecision ?? 2} onChange={e => change('fairness', { ...fairness, maxAttemptsPerDecision: Number(e.target.value) })}><option value={1}>1 попытка</option><option value={2}>2 попытки</option></select></label>
-      <label>Таймер<select value={fairness.timingMode ?? 'OFF'} onChange={e => change('fairness', { ...fairness, timingMode: e.target.value === 'ON' ? 'ON' : 'OFF' })}><option value="OFF">Выключен</option><option value="ON">Ручная отметка</option></select></label>
+      <label>Таймер ответа<select disabled={!!chessControl} value={fairness.timingMode ?? 'OFF'} onChange={e => change('fairness', { ...fairness, timingMode: e.target.value === 'ON' ? 'ON' : 'OFF' })}><option value="OFF">Выключен</option><option value="ON">Ручная отметка</option></select></label>
       {fairness.timingMode === 'ON' && <label>Секунд на ответ<input type="number" min={5} max={3600} value={fairness.seconds ?? 180} onChange={e => change('fairness', { ...fairness, seconds: Number(e.target.value) })}/></label>}
       {form.format === 'swiss' && <label>Раунды Swiss<input type="number" min={1} max={12} value={form.swissRounds ?? ''} placeholder="Автоматически" onChange={e => change('swissRounds', e.target.value ? Number(e.target.value) : undefined)}/></label>}
       {form.format === 'single_elimination' && <label className="check-label"><input type="checkbox" checked={form.thirdPlace ?? false} onChange={e => change('thirdPlace', e.target.checked)}/>Матч за третье место</label>}
-      {form.game === 'chess' && <label className="check-label"><input type="checkbox" checked={Boolean(form.gameConfig?.agreedDraw)} onChange={e => change('gameConfig', { agreedDraw: e.target.checked })}/>Разрешить предложение ничьей</label>}
+      {form.game === 'chess' && <div className="wide"><ChessTimeSettings control={chessControl} change={timeControl=>change('gameConfig',{...form.gameConfig,timeControl})}/></div>}
+      {form.game === 'chess' && <label className="check-label"><input type="checkbox" checked={Boolean(form.gameConfig?.agreedDraw)} onChange={e => change('gameConfig', { ...form.gameConfig,agreedDraw: e.target.checked })}/>Разрешить предложение ничьей</label>}
       <label>Реплики моделей<select value={fairness.speechMode ?? 'REPLAY_ONLY'} aria-describedby="speech-mode-help"
         onChange={e => change('fairness', { ...fairness, commentsEnabled: true, speechMode: e.target.value as keyof typeof speechModes })}>
         {Object.entries(speechModes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}

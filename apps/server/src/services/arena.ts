@@ -1292,6 +1292,11 @@ export class Arena {
     const session = this.publicSession(row);
     const players = this.entrants(match.tournament_id);
     const initial = game.getPublicState(game.deserialize(fromJson(row.initial_state)));
+    const chessCaptureFrames:Record<number,[string[],string[]]>|undefined=row.game_id==='chess'?{}:undefined;
+    if(chessCaptureFrames)for(const snapshot of this.store.all<{revision:number;state:string;hash:string}>('SELECT revision,state,hash FROM state_snapshots WHERE session_id=? ORDER BY revision',key)){
+      if(hash(snapshot.state)!==snapshot.hash)continue;
+      try{chessCaptureFrames[snapshot.revision]=chessCaptures(game.deserialize(fromJson(snapshot.state)));}catch{/* preserve readable historical frames */}
+    }
     // Reconstruct viewer frames from the corresponding historical snapshot, not the final state.
     // The public replay and stored event hashes remain unchanged.
     let spectatorFrames: Record<number, Record<string, unknown>> | undefined;
@@ -1323,7 +1328,7 @@ export class Arena {
     }
     const assets = this.store.all<{ id: string; kind: string; created_at: string }>(
       'SELECT id,kind,created_at FROM media_artifacts WHERE session_id=? ORDER BY rowid DESC', key);
-    return { schemaVersion: 1, ...session, initial, events, spectatorFrames, markers: markers.sort((a, b) => a.sequence - b.sequence), assets,
+    return { schemaVersion: 1, ...session, initial, events, spectatorFrames, chessCaptureFrames, markers: markers.sort((a, b) => a.sequence - b.sequence), assets,
       players: session.seats.map(seat => ({ ...publicPlayer(players.find(player => player.entrantId === seat)!), entrantId: seat })),
       title: this.config(this.trow(match.tournament_id)).title };
   }

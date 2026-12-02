@@ -8,6 +8,7 @@ import { api, download, post, useData, type Replay } from '../api.js';
 import { Board, chessColors, fenSquares, initialFen } from '../games/Board.js';
 import { ExtendedBoard, isExtended } from '../games/ExtendedBoard.js';
 import { Piece } from '../games/pieces.js';
+import { CapturedPieces,ChessClockFace } from '../games/ChessTime.js';
 import { Avatar, Empty, ErrorNotice, Head, Loading } from '../ui.js';
 
 const profiles = { stream_16_9: '16:9', shorts_9_16: '9:16', clean_board: 'Чистая доска', commentary: 'С комментариями' } as const;
@@ -312,7 +313,7 @@ export function ReplayPage() {
     <ErrorNotice>{issue || error}</ErrorNotice>
     <div className={'replay-layout ' + (profile === 'shorts_9_16' ? 'vertical' : '')}>
       <section className={'panel replay-stage ' + profile}><div className="replay-top"><span>AI ARENA</span><span>{sequence} / {replay.revision}</span></div>
-        {profile !== 'clean_board' && <div className="replay-players">{replay.players.map(player => <div key={player.id}><Avatar person={player} small/>{player.displayName}</div>)}</div>}
+        {profile !== 'clean_board' && <div className="replay-players">{replay.players.map((player,i) => <div key={player.id} className="replay-player-info"><Avatar person={player} small/>{player.displayName}{replay.chessCaptureFrames?.[sequence]&&<CapturedPieces captured={replay.chessCaptureFrames[sequence]} seat={i as 0|1}/>}{event?.chessClock&&<ChessClockFace clock={{...event.chessClock,running:false}} seat={i as 0|1}/>}</div>)}</div>}
         <Board game={replay.game} state={boardAt(replay, sequence)}
           previous={boardAt(replay, Math.max(0, sequence - 1))}
           effect={event && { sequence: event.sequence, actions: event.events, actorSeat: event.actor === replay.seats[0] ? 0 : 1,

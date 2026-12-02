@@ -1,5 +1,5 @@
 import { useState, useRef } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { post, useData, type Match, type GameInfo } from '../api.js';
 import { Head, ErrorNotice, Loading } from '../ui.js';
 import type { Participant, HumanMatchInput } from '../../../../packages/shared/src/index.js';
@@ -11,6 +11,8 @@ import { HumanForms } from '../games/HumanForms.js';
 import { armVerificationSound, DesktopCatalogue, isAutoActive, useDesktop } from '../desktop.js';
 import { modelMatches } from './Roster.js';
 import { gameIds } from '../../../../packages/core/src/registry.js';
+import { ChessTimeSettings, presetChessControl } from '../games/ChessTime.js';
+import { chessTimeControlSchema,type ChessTimeControl } from '../../../../packages/core/src/chess-clock.js';
 
 type OpponentSource = 'desktop' | 'api' | 'manual';
 const sourceOf = (person:Participant):OpponentSource => person.desktopModelId ? 'desktop' : apiProfile(person) ? 'api' : 'manual';
@@ -20,6 +22,11 @@ export function HumanSetup() {
   const games = useData<GameInfo[]>('/games');
   const people = useData<Participant[]>('/participants');
   const [params] = useSearchParams();
+  const location=useLocation();
+  const [chessControl,setChessControl]=useState<ChessTimeControl|undefined>(()=>{
+    const restored=chessTimeControlSchema.safeParse((location.state as {chessControl?:unknown}|null)?.chessControl);
+    return restored.success?restored.data:presetChessControl(params.get('chessTime'));
+  });
   const requested = params.get('game') as HumanMatchInput['game'];
   const [game, setGame] = useState<HumanMatchInput['game']>(gameIds.includes(requested) ? requested : 'chess');
   const [opponentId, setOpponent] = useState(params.get('opponent') ?? '');
@@ -71,7 +78,7 @@ export function HumanSetup() {
       if(startAuto)armVerificationSound();
       setBusy(true); setError('');
       try {
-        const match = await post<Match>('/matches/human', {game, opponentId:selected.id, name, side: side === 'random' ? side : Number(side), bestOf, effort:selectedEffort, manualRelay:allowRelay, automatic:startAuto, gameConfig:game==='chess'?{agreedDraw}:{}});
+        const match = await post<Match>('/matches/human', {game, opponentId:selected.id, name, side: side === 'random' ? side : Number(side), bestOf, effort:selectedEffort, manualRelay:allowRelay, automatic:startAuto, gameConfig:game==='chess'?{agreedDraw,timeControl:chessControl}:{}});
         let autoError='';
         if(startAuto) { try{await post('/matches/'+match.id+'/auto/start',{profile:fast?'fast':'classic',parallel:activeRuns>0,apiConsent:profile?true:undefined});}catch(err){autoError='Автоигра не запустилась: '+(err as Error).message+' Матч сохранён; повторите запуск в матч-центре.';} }
         navigate('/matches/' + match.id,{state:{autoError}});
@@ -97,6 +104,7 @@ export function HumanSetup() {
         {selected && <label>Effort<select aria-label="Effort" value={selectedEffort.level} disabled={!!fixedEffort(selected)} onChange={e=>setEffort({level:e.target.value as Effort['level']})}>{Object.entries(effortLabels).filter(([level])=>level!=='custom'||selectedEffort.level==='custom').map(([level,label])=><option key={level} value={level}>{label}</option>)}</select></label>}
         {game==='chess' && <label className="check-label"><input type="checkbox" checked={agreedDraw} onChange={e=>setAgreedDraw(e.target.checked)}/>Разрешить предложение ничьей</label>}
       </div>
+      {game==='chess'&&<ChessTimeSettings control={chessControl} change={setChessControl}/>}
       {selected?.desktopModelId&&<small className="human-model-id">Точный ID Arena Desktop: <code>{selected.desktopModelId}</code></small>}
       {selected&&automaticProfile(selected)&&<label className="check-label"><input type="checkbox" checked={autoStart} onChange={e=>{setAutoStart(e.target.checked);setManualRelay(false);setConsent(false);}}/>Автоматически начать игру модели</label>}
       {startAuto&&<label className="check-label"><input type="checkbox" checked={fast} onChange={e=>setFast(e.target.checked)}/>Оптимизированные пакеты автоигры</label>}
