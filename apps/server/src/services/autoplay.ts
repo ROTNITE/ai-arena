@@ -307,7 +307,7 @@ export class Autoplay {
         }
         let short=eligible && !!decision.packet.continuation && !decision.correction && sameReceipt(before,expected);
         let retryGeneration=false, retryContext=false;
-        let raw:string, sentKind:PacketKind, sentHash:string;
+        let raw:string, sentKind:PacketKind, sentHash='';
         let receipt:ChatReceipt|null|undefined;
         for(;;) {
           requestNo++;

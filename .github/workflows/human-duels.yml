@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    branches: [main, feature/chess-time-controls]
 permissions:
   contents: read
 concurrency:
