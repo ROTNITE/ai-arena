@@ -23,7 +23,7 @@ const reasons: Record<string, string> = { CHESS_FLAG_FALL:'Поражение п
   TECHNICAL_LOSS: 'Техническое поражение', FULL_BOARD: 'Поле заполнено', ROAD: 'Соединены края', FLATS: 'Победа по плоским камням', EQUAL_FLATS: 'Равное число камней', POLYOMINO_SCORE: 'Победа по очкам', EQUAL_SCORE: 'Равные очки', FLAG: 'Захват флага', NO_LEGAL_MOVE: 'Нет легальных ходов', MOVE_LIMIT: 'Лимит ходов арены', REPETITION: 'Повторение позиции', PERPETUAL_CHECK: 'Непрерывный шах', ENTERING_KING: 'Входящий король', AGREEMENT: 'Согласованная ничья', LINE: 'Победная линия' };
 const errors: Record<string, string> = { FORMAT_ERROR: 'Проверьте DECISION_ID и формат ACTION/SAY.',
   SCHEMA_ERROR: 'Ответ содержит неверные поля действия.', ILLEGAL_ACTION: 'Это действие запрещено в текущей позиции.',
-  CHESS_FLAG_FALL:'Шахматное время истекло.',CHESS_CLOCK_NOT_STARTED:'Сначала запустите часы.',TIMEOUT: 'Лимит времени исчерпан.', INTERNAL_ERROR: 'Ошибка обработки. Попытка модели сохранена без штрафа.',
+  CHESS_MOVE_TIMEOUT:'Лимит отдельного хода истёк. Партия приостановлена без поражения.',CHESS_FLAG_FALL:'Шахматное время истекло.',CHESS_CLOCK_NOT_STARTED:'Сначала запустите часы.',TIMEOUT: 'Лимит времени исчерпан.', INTERNAL_ERROR: 'Ошибка обработки. Попытка модели сохранена без штрафа.',
   STALE_DECISION: 'Этот DECISION_ID относится к другому или устаревшему заданию.',
   PROVIDER_GENERATION: 'Чат не сгенерировал ответ. Повторите тот же запрос. Ход и попытки сохранены.',
   WRONG_MATCH: 'Этот DECISION_ID относится к другому матчу.',
@@ -315,7 +315,7 @@ export function MatchPage({ sounds }: { sounds?: boolean }) {
       }}><Play size={16}/>{desktopPair?'Продолжить вручную':'Продолжить'}</button>}</>}/>
     <ErrorNotice>{error || matchData.error || decisionData.error}</ErrorNotice>
     {match.tournament.humanAutomatic&&!autoActive&&autoAvailable&&<p role="status" className="muted">Матч ожидает запуска автоигры. Запустите или продолжите её в панели подключения модели; ручная подмена хода соперника отключена.</p>}
-    {chessClock&&session?.result.status==='ongoing'&&<section className="panel chess-clock-controls"><div><strong>{chessCategory(chessClock.control)} · {chessControlLabel(chessClock.control)}</strong><small>{chessClock.running?'Часы идут · время расходует текущая сторона':chessClock.started?'Часы остановлены':'Часы готовы · первый отсчёт ещё не начался'}</small></div>
+    {chessClock&&session?.result.status==='ongoing'&&<section className="panel chess-clock-controls"><div><strong>{chessCategory(chessClock.control)} · {chessControlLabel(chessClock.control)}</strong><small>{chessClock.running?((chessClock.delayRemainingMs??0)>clockElapsed?'Компенсация доставки · банк пока не расходуется':'Часы идут · время расходует текущая сторона'):chessClock.started?'Часы остановлены':'Часы готовы · первый отсчёт ещё не начался'}</small>{chessClock.control.mode==='per_move'&&<small>Отдельные попытки на ход, без поражения по времени и Elo.</small>}</div>
       {!chessClock.running&&!autoActive&&!chessClock.started&&match.status==='IN_PROGRESS'&&match.tournament.status==='ACTIVE'&&!match.tournament.humanAutomatic&&<button className="button primary" disabled={busy} onClick={()=>void command('chess-clock/start')}>Запустить шахматные часы</button>}
       {!chessClock.started&&autoActive&&<small>Ожидание готовности подключения модели</small>}
     </section>}

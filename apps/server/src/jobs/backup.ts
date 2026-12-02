@@ -14,7 +14,7 @@ import { mediaFolder, mediaName, videoType } from './exports.js';
 
 export const backupLimit = 128 * 1024 * 1024;
 const manifestSchema = z.strictObject({
-  schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]), appVersion: z.string(), createdAt: z.iso.datetime(),
+  schemaVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6)]), appVersion: z.string(), createdAt: z.iso.datetime(),
   files: z.record(z.string(), z.strictObject({ size: z.number().int().positive().max(backupLimit), sha256: z.string().regex(/^[a-f0-9]{64}$/) })),
 });
 const avatarPath = (path: string) => path.startsWith('avatars/') && avatarName.test(path.slice(8));

@@ -36,7 +36,11 @@ export function chessPgn(state: GameState, names: [string, string], control?:Che
   const safe = (name: string) => name.replace(/["\\\r\n]/g, ' ');
   board.setHeader('White', safe(names[0]));
   board.setHeader('Black', safe(names[1]));
-  if(control)board.setHeader('TimeControl',control.stage ? control.stage.afterMoves+'/'+control.baseSeconds+'+'+control.incrementSeconds+':'+control.stage.bonusSeconds+'+'+control.incrementSeconds : control.baseSeconds+'+'+control.incrementSeconds);
+  if(control){
+    if(control.mode==='per_move'){board.setHeader('TimeControl','-');board.setHeader('ArenaMoveBudget',String(control.baseSeconds));}
+    else board.setHeader('TimeControl',control.stage ? control.stage.afterMoves+'/'+control.baseSeconds+'+'+control.incrementSeconds+':'+control.stage.bonusSeconds+'+'+control.incrementSeconds : control.baseSeconds+'+'+control.incrementSeconds);
+    if(control.delaySeconds)board.setHeader('ArenaDelaySeconds',String(control.delaySeconds));
+  }
   const result = state.result;
   board.setHeader('Result', result.status === 'ongoing' ? '*' : result.status === 'draw' ? '1/2-1/2' : result.winnerId === state.players[0] ? '1-0' : '0-1');
   return board.pgn();
@@ -144,7 +148,7 @@ export const chess = defineGame({
   rules(config) {
     return 'Стандартные шахматы, белые ходят первыми. Ход задаётся полями from и to (a1–h8). При превращении укажи promotion: q, r, b или n. Рокировка указывается ходом короля. Мат или сдача заканчивают партию. Пат, недостаток материала, троекратное повторение, 50 ходов без взятия и хода пешки либо лимит 200 полных ходов дают ничью.'
       + (config.agreedDraw ? ' Доступно предложение ничьей и отдельный ответ соперника.' : '')
-      + (config.timeControl?' Контроль времени: '+chessCategory(config.timeControl)+' ('+chessControlLabel(config.timeControl)+'). Общий банк на сторону; актуальные часы и бюджет в CHESS_CLOCK.':'');
+      + (config.timeControl?' Контроль времени: '+chessCategory(config.timeControl)+' ('+chessControlLabel(config.timeControl)+'). '+(config.timeControl.mode==='per_move'?'Отдельный лимит на ход, без проигрыша по времени.':'Общий банк на сторону.')+' Актуальные часы и бюджет в CHESS_CLOCK.':'');
   },
   events(before, after) {
     if (before.moves.length !== after.moves.length) return [{ type: 'move', ...after.lastMove }];

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { ActionError, draw, win, type GameId, type GameResult, type GameState, type Pair } from '../../../../packages/core/src/game.js';
 import { games } from '../../../../packages/core/src/registry.js';
 import { chessPgn, chessCaptures, chessCaptureTimeline, chessFlagResult, chessMovesMade } from '../../../../packages/core/src/games/chess.js';
-import { attachChessClock, chessRatingKey, getChessControl, type ChessClockView } from '../../../../packages/core/src/chess-clock.js';
+import { attachChessClock, chessRatingKey, compactTimedChessPacket, getChessControl, type ChessClockView } from '../../../../packages/core/src/chess-clock.js';
 import { ChessClocks } from './chess-clocks.js';
 import { bracket, roundRobin, standings, swiss, type Slots } from '../../../../packages/core/src/tournament.js';
 import { shuffle } from '../../../../packages/core/src/random.js';
@@ -251,7 +251,15 @@ export class Arena {
   }
   private trow(key: string) { return need(this.store.get<TRow>('SELECT * FROM tournaments WHERE id=?', key)); }
   private config(row: TRow) {
-    const raw = fromJson<z.input<typeof tournamentSchema>>(row.config);
+    let raw: z.input<typeof tournamentSchema>;
+    try{raw=fromJson<z.input<typeof tournamentSchema>>(row.config);if(!raw||typeof raw!=='object'||Array.isArray(raw))throw new Error('Invalid stored config');}
+    catch{throw new ArenaError(409,'STORED_CONFIG','Сохранённый регламент '+row.id+' не является объектом JSON. Данные не изменены.');}
+    // A false optional marker is semantically identical to its absence. Some
+    // older exports used false/null explicitly; normalize only those sentinels.
+    const stored=raw as Record<string,unknown>;
+    for(const key of ['customMatch','humanAutomatic','humanRelay'])if(stored[key]===false||stored[key]===null)delete stored[key];
+    if(stored.humanSide===null)delete stored.humanSide;
+    if(stored.seed===null)delete stored.seed;
     const fairness = raw.fairness ?? {};
     // Old SAY tournaments shared text. Do not silently change an ongoing series
     // or fold its historical rating into the new video-only group.
@@ -362,7 +370,9 @@ export class Arena {
   private resolvedConfig(raw: unknown, previous: EntrantSnapshot[] = []) {
     const config = tournamentSchema.parse(raw);
     games[config.game].parseConfig(config.gameConfig);
-    if(config.game==='chess'&&getChessControl(config.gameConfig)&&config.fairness.timingMode==='ON')throw new ArenaError(422,'CHESS_CLOCK_CONFLICT','Шахматные часы несовместимы с отдельным ручным таймером ответа.');
+    const timeControl=config.game==='chess'?getChessControl(config.gameConfig):undefined;
+    if(timeControl&&config.fairness.timingMode==='ON')throw new ArenaError(422,'CHESS_CLOCK_CONFLICT','Шахматные часы несовместимы с отдельным ручным таймером ответа.');
+    if(timeControl?.mode==='per_move'&&config.fairness.contextMode==='PERSISTENT_CHAT')throw new ArenaError(422,'CHESS_QUALITY_CONTEXT','Режим качества требует снимка восстановления или независимого хода: повтор может открыть новый чат.');
     const people = config.entrants.map(key => this.participant(key));
     const humans = people.filter(person => person.participantType === 'human');
     if (config.humanSide === undefined ? humans.length !== 0 : humans.length !== 1) {
@@ -839,18 +849,40 @@ export class Arena {
       }else if(!waiting&&!clock.running){this.resumeChessClock(matchId);this.matchEvent(matchId,'CHESS_CLOCK_VERIFICATION_RESUME',{sessionId:session.id});}
     });
   }
+  qualityRetryUsed(sessionId:string,revision:number){
+    return !!this.store.get("SELECT 1 FROM match_events WHERE type='CHESS_QUALITY_RETRY' AND json_extract(payload,'$.sessionId')=? AND json_extract(payload,'$.revision')=? LIMIT 1",sessionId,revision);
+  }
+  retryQualityClock(matchId:string,sessionId:string,revision:number){
+    return this.store.transaction(()=>{
+      const match=this.mrow(matchId),session=this.latest(matchId);
+      if(!session||session.id!==sessionId||session.revision!==revision||session.status!=='IN_PROGRESS'||match.status!=='PAUSED'||!isActive(this.trow(match.tournament_id).status))return false;
+      const clock=this.chessClocks.read(sessionId);
+      if(clock?.control.mode!=='per_move'||clock.running||clock.remainingMs[clock.activeSeat]!==0||!this.decision(sessionId)||this.qualityRetryUsed(sessionId,revision))return false;
+      this.matchEvent(matchId,'CHESS_QUALITY_RETRY',{sessionId,revision});
+      this.store.run("UPDATE matches SET status='IN_PROGRESS' WHERE id=?",matchId);
+      this.chessClocks.resume(sessionId,this.state(session).turn);
+      return true;
+    });
+  }
   freshClockPacket(decisionId:string,text:string,automatic=false){
     const decision=need(this.store.get<DRow>('SELECT * FROM decisions WHERE id=?',decisionId));
     const session=this.srow(decision.session_id),clock=this.chessClocks.read(session.id);
     if(!clock)return text;
     const state=this.state(session),seat=state.players.indexOf(decision.actor) as 0|1;
-    return attachChessClock(text,clock,seat,chessMovesMade(state,seat),automatic);
+    const quality=clock.control.mode==='per_move';
+    return attachChessClock(quality||clock.control.delaySeconds?compactTimedChessPacket(text):text,clock,seat,chessMovesMade(state,seat),automatic,quality&&automatic&&this.qualityRetryUsed(session.id,decision.revision));
   }
   // Called in a transaction. The exact same check is used on submission and
   // by the independent watchdog: no late response can beat a flag fall.
   private flagChess(session:SRow,match:MRow,config: TournamentConfig,clock=this.chessClocks.read(session.id)){
     if(!clock||session.status!=='IN_PROGRESS'||clock.remainingMs[clock.activeSeat]>0)return false;
     const decision=this.decision(session.id);if(!decision)return false;
+    if(clock.control.mode==='per_move'){
+      this.chessClocks.write(session.id,{...clock,running:false,delayRemainingMs:0});
+      this.store.run("UPDATE matches SET status='PAUSED' WHERE id=?",match.id);
+      this.matchEvent(match.id,'CHESS_MOVE_TIMEOUT',{sessionId:session.id,revision:session.revision,seat:clock.activeSeat});
+      return true;
+    }
     const previous=this.state(session),result=chessFlagResult(previous,clock.activeSeat);
     if(result.status==='ongoing')throw new Error('Invalid chess flag result');
     this.chessClocks.write(session.id,{...clock,running:false});
@@ -1112,7 +1144,7 @@ export class Arena {
       }
       if ((config.fairness.sourceConfirmationRequired||!!chatProfile(actor.chatProfileId)) && !origin && (!sourceConfirmed || !chatUsed)) return ignore('SOURCE_CONFIRMATION_REQUIRED');
       const chessClock=this.chessClocks.read(session.id);
-      if(chessClock&&this.flagChess(session,match,config,chessClock))return {accepted:false,code:'CHESS_FLAG_FALL',remaining:0};
+      if(chessClock&&this.flagChess(session,match,config,chessClock))return {accepted:false,code:chessClock.control.mode==='per_move'?'CHESS_MOVE_TIMEOUT':'CHESS_FLAG_FALL',remaining:chessClock.control.mode==='per_move'?config.fairness.maxAttemptsPerDecision-decision.attempts:0};
       if(chessClock&&!chessClock.running)throw conflict('Сначала запустите шахматные часы.','CHESS_CLOCK_NOT_STARTED');
       const timer = config.fairness.timingMode === 'ON' ? this.timerState(decision) : null;
       if (timer && timer.state !== 'received') throw conflict('Сначала отметьте получение ответа.', 'TIMER_REQUIRED');
@@ -1220,7 +1252,7 @@ export class Arena {
     }
   }
   private rate(match: MRow, config: TournamentConfig, outcome: MatchResult) {
-    if (config.humanSide !== undefined) return;
+    if (config.humanSide !== undefined || (config.game==='chess'&&getChessControl(config.gameConfig)?.mode==='per_move')) return;
     const players = this.entrants(match.tournament_id);
     const left = players.find(p => p.entrantId === match.a)!;
     const right = players.find(p => p.entrantId === match.b)!;

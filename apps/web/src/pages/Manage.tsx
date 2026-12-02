@@ -78,7 +78,7 @@ export function Dashboard() {
       <Link className={'panel mode-card tint-'+color} key={id} to={'/matches/new?game='+id}>
         <span className="mode-icon"><Icon size={22}/></span><span><strong>{title}</strong><small>{note}</small></span><ArrowUpRight className="mode-arrow" size={16}/>
       </Link>)}</div>
-    <section className="panel chess-quick"><h2>Шахматы · быстрый выбор режима</h2><div className="button-row">{[['bullet-1','Пуля 1+0'],['blitz-3-2','Блиц 3+2'],['rapid-15-10','Рапид 15+10'],['classical-90-30','Классика 90+30']].map(([id,label])=><Link className="button secondary" key={id} to={'/play?game=chess&chessTime='+id}>{label}</Link>)}</div><small>Личная партия с моделью. Другие варианты доступны в настройках шахмат.</small></section>
+    <section className="panel chess-quick"><h2>Шахматы · быстрый выбор режима</h2><div className="button-row">{[['quality-60','Качество · 60 с/ход'],['bullet-1','Пуля 1+0'],['blitz-3-2','Блиц 3+2'],['rapid-15-10','Рапид 15+10'],['classical-90-30','Классика 90+30']].map(([id,label])=><Link className="button secondary" key={id} to={'/play?game=chess&chessTime='+id}>{label}</Link>)}</div><small>Личная партия с моделью. Другие варианты доступны в настройках шахмат.</small></section>
     <div className="stats">{tiles.map(([Icon, label, value]) => <div className="panel stat" key={label}><div className="tile-icon"><Icon size={19}/></div><span>{label}</span><strong>{value ?? '—'}</strong></div>)}</div>
     <h2 className="section-title">Последние соревнования</h2>
     {data?.recent.length ? <div className="panel list">{data.recent.map(tour => <Link key={tour.id} to={'/tournaments/' + tour.id}>
