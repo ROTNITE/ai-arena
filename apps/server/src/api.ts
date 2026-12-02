@@ -36,9 +36,9 @@ const csvValue = (value: unknown) => {
   const text = String(value ?? '');
   return '"' + (/^[=+\-@\t\r]/.test(text) ? "'" : '') + text.replaceAll('"', '""') + '"';
 };
-export function createServer(options: { store?: Store; logging?: boolean; staticRoot?: string; desktop?: ArenaDesktop; chatApis?:ChatApis } = {}) {
+export function createServer(options: { store?: Store; logging?: boolean; staticRoot?: string; desktop?: ArenaDesktop; chatApis?:ChatApis; clockNow?:()=>number } = {}) {
   const store = options.store ?? openStore();
-  const arena = new Arena(store);
+  const arena = new Arena(store,options.clockNow);
   if (!options.store) arena.seedCatalog();
   const exports = new ExportJobs(store);
   const evaluation = new EvaluationController();
@@ -57,7 +57,9 @@ export function createServer(options: { store?: Store; logging?: boolean; static
   }); },desktopTraces.save,options.chatApis);
   const streamClosers = new Set<() => void>();
   app.addHook('preClose', async () => { for (const close of streamClosers) close(); await evaluation.close(); });
-  app.addHook('onClose', async () => { await autoplay.close(); await exports.close(); store.db.close(); });
+  const chessWatch=setInterval(()=>{try{arena.tickChessClocks();}catch(err){app.log.error({name:err instanceof Error?err.name:'unknown'},'Chess clock watchdog failed');}},250);
+  chessWatch.unref();
+  app.addHook('onClose', async () => { clearInterval(chessWatch); await autoplay.close(); arena.freezeChessClocks(); await exports.close(); store.db.close(); });
   app.addHook('onRequest', async (request, reply) => {
     if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(request.host || 'localhost')) throw new ArenaError(403, 'HOST', 'Запрос разрешён только с локального адреса.');
     const origin = request.headers.origin;
@@ -222,6 +224,7 @@ export function createServer(options: { store?: Store; logging?: boolean; static
     return arena.abortMatch(manualMatch(request), reason);
   });
   app.post(prefix + '/matches/:id/recovery-mode', request => arena.switchContext(manualMatch(request)));
+  app.post(prefix + '/matches/:id/chess-clock/start', request => arena.startChessClock(manualMatch(request)));
   app.post(prefix + '/matches/:id/timer-start', request => arena.timer(manualMatch(request), 'start'));
   app.post(prefix + '/matches/:id/timer-received', request => arena.timer(manualMatch(request), 'received'));
   app.post(prefix + '/matches/:id/correct', request => {

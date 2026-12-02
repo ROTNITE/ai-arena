@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import { apiProfile, effortKey, type ChatProfile } from '../../../../packages/shared/src/chat-profiles.js';
 import { ChatApis } from '../transport/chat-api.js';
+import { automaticTurnLimit } from '../../../../packages/core/src/chess-clock.js';
 import { cacheReadyPacket } from '../../../../packages/protocol/src/performance.js';
 import type { DesktopTrace, PacketKind, TraceInput, TraceStage } from '../../../../packages/shared/src/desktop-trace.js';
 import { Arena, ArenaError } from './arena.js';
@@ -141,9 +142,8 @@ export class Autoplay {
     for(const job of jobs) this.stop(job.state.matchId);
     await Promise.allSettled(jobs.map(job=>job.promise));
   }
-  private async playProvider(job:Job,match:Match,decision:Decision,profile:ChatProfile,name:string) {
+  private async playProvider(job:Job,match:Match,decision:Decision,profile:ChatProfile,name:string,signal:AbortSignal) {
     const session=match.session!;
-    const signal=job.controller.signal;
     const trace=this.trace(job,{kind:'move',sessionId:session.id,decisionId:decision.id,
       modelId:reportModel(profile.id),revision:decision.revision,game:session.game,contextMode:decision.contextMode,transport:'official_chat_api'});
     job.piece=trace;
@@ -154,7 +154,7 @@ export class Autoplay {
     const fast=job.state.profile==='fast'&&!decision.correction;
     const shortened=fast&&history.length>0&&!!decision.packet.continuation;
     const source=shortened ? decision.packet.continuation! : full;
-    const prompt=fast ? cacheReadyPacket(source,session.game==='chess'):source;
+    const prompt=this.arena.freshClockPacket(decision.id,fast ? cacheReadyPacket(source,session.game==='chess'):source,true);
     const kind:PacketKind=decision.correction?'correction':shortened?'fast_continuation':fast?'fast_full':'full';
     const sentHash=digest(prompt);
     trace.add({kind:'packet_selected',packet:kind,sha256:sentHash,bytes:Buffer.byteLength(prompt),baselineBytes:Buffer.byteLength(full),request:1});
@@ -179,9 +179,9 @@ export class Autoplay {
     job.life=life;
     let final:'completed'|'paused'|'stopped'='paused';
     let activeDesktopModelId: string | undefined;
-    const checkSession=async(trace:TurnTrace, refresh=false)=>{
+    const checkSession=async(trace:TurnTrace, refresh=false,requestSignal=signal)=>{
       trace.add({kind:'status_start'});
-      const status=await this.client().checkSession(signal,refresh);
+      const status=await this.client().checkSession(requestSignal,refresh);
       trace.add({kind:'status_ready'});
       return status;
     };
@@ -200,7 +200,7 @@ export class Autoplay {
       }
       signal.throwIfAborted();
       match=this.arena.match(key,false);
-      this.checkMatch(match);
+      if(!['COMPLETED','FORFEITED'].includes(match.status))this.checkMatch(match);
       if(match.status==='PAUSED') match=this.arena.matchStatus(key,true);
       for(;;) {
         signal.throwIfAborted();
@@ -218,6 +218,13 @@ export class Autoplay {
           job.context.clear();
           this.update(job,{boardTick:job.state.boardTick+1});
         }
+        if(match.session?.chessClock&&!match.session.chessClock.running)match=this.arena.startChessClock(key);
+        // Refresh before reading the open decision; the watchdog may have
+        // adjudicated a flag during the preceding connection/transport step.
+        if(match.session?.chessClock)this.arena.expireChessClock(key);
+        const checked=this.arena.match(key,false);
+        if(checked.session?.status==='COMPLETED'){match=checked;continue;}
+        match=checked;
         const decision=this.arena.currentDecision(key);
         if(!decision || match.status!=='IN_PROGRESS' || !match.session) throw new ArenaError(409,'DESKTOP_DECISION','Нет открытого решения для автоигры.');
         const player=match.participants.find(person=>person.entrantId===decision.actor)!;
@@ -234,11 +241,28 @@ export class Autoplay {
           match = next;
           continue;
         }
+        const clock=match.session.chessClock,sessionId=match.session.id;
+        const turnController=clock?new AbortController():undefined;
+        const cap=clock?automaticTurnLimit(clock.control)*1000:0;
+        // Monitor the authoritative bank, not a browser countdown or a fixed
+        // deadline: human verification explicitly freezes both clocks.
+        const monitor=clock&&turnController?setInterval(()=>{
+          try{
+            const current=this.arena.chessClockSnapshot(sessionId);if(!current)return;
+            const remaining=current.remainingMs[clock.activeSeat];
+            if(remaining<=0)turnController.abort(new Error('CHESS_FLAG_FALL'));
+            else if(current.running&&cap&&clock.remainingMs[clock.activeSeat]-remaining>=cap)turnController.abort(new Error('CHESS_MODEL_BUDGET'));
+          }catch(error){turnController.abort(error);}
+        },100):undefined;
+        monitor?.unref();
+        const turnSignal=turnController?AbortSignal.any([signal,turnController.signal]):signal;
+        try {
+        const signal=turnSignal;
         const profile=apiProfile(player);
         if(profile) {
           if(!player.effort||effortKey(player.effort)!==effortKey(profile.effort))
             throw new ArenaError(422,'API_EFFORT','Effort профиля отличается от регистрации. Ход не отправлен.');
-          await this.playProvider(job,match,decision,profile,player.displayName);
+          await this.playProvider(job,match,decision,profile,player.displayName,signal);
           match=this.arena.match(key,false);
           this.update(job,{boardTick:job.state.boardTick+1});
           continue;
@@ -258,7 +282,7 @@ export class Autoplay {
           traceId:trace.id,revision:decision.revision});
         trace.add({kind:'turn_start',index:decision.attempts});
         const guard=async()=>{
-          const status=await checkSession(trace);
+          const status=await checkSession(trace,false,signal);
           if(account!==status.current_account_id) throw new DesktopError('DESKTOP_ACCOUNT_CHANGED',
             'Аккаунт Arena Desktop изменился. Ответ не принят. Когда вход завершится, продолжите автоигру в новом чате с того же хода.');
         };
@@ -283,7 +307,7 @@ export class Autoplay {
         }
         let short=eligible && !!decision.packet.continuation && !decision.correction && sameReceipt(before,expected);
         let retryGeneration=false, retryContext=false;
-        let raw:string, sentKind:PacketKind, sentHash:string;
+        let raw:string, sentKind:PacketKind, sentHash='';
         let receipt:ChatReceipt|null|undefined;
         for(;;) {
           requestNo++;
@@ -291,17 +315,24 @@ export class Autoplay {
           let desktopRetried=false;
           let reportedIndex:number|undefined;
           const unoptimized=short ? decision.packet.continuation! : decision.correction ?? decision.packet.text;
-          const prompt=fast && !decision.correction ? cacheReadyPacket(unoptimized,match.session.game==='chess') : unoptimized;
+          const optimized=fast&&!decision.correction?cacheReadyPacket(unoptimized,match.session.game==='chess'):unoptimized;
           const base=decision.correction??decision.packet.text;
-          sentKind=decision.correction?'correction':short?'fast_continuation':fast&&prompt!==unoptimized?'fast_full':'full';
-          sentHash=digest(prompt);
-          trace.add({kind:'packet_selected',packet:sentKind,sha256:sentHash,bytes:Buffer.byteLength(prompt),baselineBytes:Buffer.byteLength(base),
-            note:fast?'cache_unknown':undefined,request:requestNo});
+          sentKind=decision.correction?'correction':short?'fast_continuation':fast&&optimized!==unoptimized?'fast_full':'full';
+          const refreshPrompt=()=>{
+            const prompt=this.arena.freshClockPacket(decision.id,optimized,true);
+            sentHash=digest(prompt);
+            trace.add({kind:'packet_selected',packet:sentKind,sha256:sentHash,bytes:Buffer.byteLength(prompt),baselineBytes:Buffer.byteLength(base),note:fast?'cache_unknown':undefined,request:requestNo});
+            return prompt;
+          };
+          const prompt=clock?optimized:refreshPrompt();
+          // Initialize the hash for the type checker; a timed dispatch replaces
+          // it with the actual fresh text after the local memory check.
+          if(clock)sentHash=digest(prompt);
           if(job.desktopHold && (!job.desktopHold.modelId || job.desktopHold.modelId===modelId))
             throw new DesktopError('DESKTOP_SHARED_PAUSE','Пауза из-за лимита Arena Desktop в другом матче. Этот ход не отправлялся.');
           try {
             raw=await desktop.play({
-              chatId,modelId,prompt,signal,
+              chatId,modelId,prompt,signal,...(clock?{preparePrompt:refreshPrompt}:{}),
               onTrace: (event:TraceInput)=>{
                 if(event.kind==='chat_dispatch') job.chatId=chatId;
                 if(event.kind==='context_changed') contextRenewed=true;
@@ -312,9 +343,13 @@ export class Autoplay {
               onChallenge: challenge=>{
                 if(challenge) {
                   if(job.state.phase==='challenge'&&job.state.challenge===challenge) return;
+                  if(clock&&!signal.aborted)this.arena.chessVerification(key,true);
                   this.update(job,{phase:'challenge',challenge,challengeId:randomUUID(),
                     message:'Подтвердите проверку человека в окне Arena Desktop. Ход подождёт.'});
-                } else this.update(job,{phase:'thinking',challenge:undefined,challengeId:undefined,message:undefined});
+                } else {
+                  if(clock&&!signal.aborted)this.arena.chessVerification(key,false);
+                  this.update(job,{phase:'thinking',challenge:undefined,challengeId:undefined,message:undefined});
+                }
               },
             });
           } catch(error) {
@@ -370,6 +405,24 @@ export class Autoplay {
         trace.finish(outcome.accepted?'accepted':'rejected');
         job.piece=undefined;
         this.update(job,{boardTick:job.state.boardTick+1});
+        } catch(error) {
+          if(clock&&!signal.aborted){
+            this.arena.expireChessClock(key);
+            const current=this.arena.match(key,false),result=current.session?.result;
+            if(current.session?.id===match.session?.id&&result&&result.status!=='ongoing'&&['CHESS_FLAG_FALL','CHESS_FLAG_DRAW'].includes(result.reasonCode)){
+              if(job.chatId&&client){try{await client.stop(job.chatId);}catch{/* late remote result must never be accepted */}}
+              job.chatId=undefined;job.context.clear();job.piece?.add({kind:'run_close',code:'CHESS_FLAG_FALL'});job.piece?.finish('rejected');job.piece=undefined;
+              match=current;
+              this.update(job,{phase:'thinking',challenge:undefined,challengeId:undefined,stage:undefined,model:undefined,message:'Время игрока истекло.',boardTick:job.state.boardTick+1});
+              continue;
+            }
+            if(turnController?.signal.aborted&&turnController.signal.reason instanceof Error&&turnController.signal.reason.message==='CHESS_MODEL_BUDGET'){
+              if(current.status==='IN_PROGRESS'&&current.session?.status==='IN_PROGRESS')this.arena.matchStatus(key,false);
+              throw new ArenaError(409,'CHESS_MODEL_BUDGET','Модель превысила транспортный предел ожидания. Запрос остановлен; оставшийся шахматный банк сохранён. Продолжите автоигру с той же позиции.');
+            }
+          }
+          throw error;
+        } finally {if(monitor)clearInterval(monitor);}
       }
     } catch(error) {
       const code=codeOf(error);
