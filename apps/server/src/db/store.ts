@@ -42,7 +42,7 @@ CREATE INDEX decision_history ON response_attempts(decision_id,created_at);
 CREATE INDEX ratings_by_game ON rating_events(participant_id,game_id,ruleset,mode);
 `;
 
-export const schemaVersion = 4;
+export const schemaVersion = 5;
 const migrations = [migration, `
 CREATE TABLE participant_seeds(
   seed_key TEXT PRIMARY KEY,
@@ -74,6 +74,16 @@ CREATE TABLE api_turns (
   answer TEXT NOT NULL
 );
 CREATE INDEX api_turns_session ON api_turns(session_id,actor_id,profile_id,id);
+`, `
+CREATE TABLE chess_clocks (
+  session_id TEXT PRIMARY KEY REFERENCES game_sessions(id) ON DELETE CASCADE,
+  control TEXT NOT NULL,
+  white_ms INTEGER NOT NULL CHECK(white_ms>=0),
+  black_ms INTEGER NOT NULL CHECK(black_ms>=0),
+  seat INTEGER NOT NULL CHECK(seat IN (0,1)),
+  running INTEGER NOT NULL CHECK(running IN (0,1))
+);
+CREATE INDEX chess_clocks_running ON chess_clocks(running);
 `];
 
 export function openStore(path = join(dataDir(), 'arena.sqlite'), targetVersion = schemaVersion) {

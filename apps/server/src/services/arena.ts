@@ -2,7 +2,9 @@ import { randomUUID as id } from 'node:crypto';
 import { z } from 'zod';
 import { ActionError, draw, win, type GameId, type GameResult, type GameState, type Pair } from '../../../../packages/core/src/game.js';
 import { games } from '../../../../packages/core/src/registry.js';
-import { chessPgn } from '../../../../packages/core/src/games/chess.js';
+import { chessPgn, chessCaptures, chessFlagResult, chessMovesMade } from '../../../../packages/core/src/games/chess.js';
+import { attachChessClock, chessControlKey, getChessControl } from '../../../../packages/core/src/chess-clock.js';
+import { ChessClocks } from './chess-clocks.js';
 import { bracket, roundRobin, standings, swiss, type Slots } from '../../../../packages/core/src/tournament.js';
 import { shuffle } from '../../../../packages/core/src/random.js';
 import { measurementMode, parseResponse, protocolVersion, readDecisionId, renderPrompt } from '../../../../packages/protocol/src/index.js';
@@ -39,6 +41,7 @@ type Packet = { text: string; continuation?: string; hash: string; stateHash: st
 type Round = { id: string; number: number; label: string | null };
 const finished = (status: string) => ['COMPLETED', 'FORFEITED', 'BYE'].includes(status);
 const isActive = (status: string) => status === 'ACTIVE';
+const ratingMode=(config:TournamentConfig)=>{const control=config.game==='chess'?getChessControl(config.gameConfig):undefined;return measurementMode(config.fairness)+(control?'/CHESS_CLOCK/'+chessControlKey(control):'');};
 const eloDelta = (left: number, right: number, score: number) => 32 * (score - 1 / (1 + 10 ** ((right - left) / 400)));
 type RatingGroup = { game_id: string; ruleset: string; mode: string };
 type EntrantSnapshot = Participant & { effort?: Effort };
@@ -57,7 +60,10 @@ const labels: Record<string, string> = {
 export class Arena {
   readonly transport = new ManualClipboardTransport();
   private readonly clocks = new Map<string, bigint>();
-  constructor(readonly store: Store) {
+  private readonly chessClocks:ChessClocks;
+  constructor(readonly store: Store,clockNow:()=>number=()=>performance.now()) {
+    this.chessClocks=new ChessClocks(store,clockNow);
+    if(this.chessClocks.runningIds().length)store.transaction(()=>this.chessClocks.recover());
     if (Number(store.get<{user_version:number}>('PRAGMA user_version')?.user_version)>=4 &&
       !store.get("SELECT 1 FROM settings WHERE key='elo-by-effort-v4'")) {
       store.transaction(()=>{
@@ -337,6 +343,7 @@ export class Arena {
   private resolvedConfig(raw: unknown, previous: EntrantSnapshot[] = []) {
     const config = tournamentSchema.parse(raw);
     games[config.game].parseConfig(config.gameConfig);
+    if(config.game==='chess'&&getChessControl(config.gameConfig)&&config.fairness.timingMode==='ON')throw new ArenaError(422,'CHESS_CLOCK_CONFLICT','Шахматные часы несовместимы с отдельным ручным таймером ответа.');
     const people = config.entrants.map(key => this.participant(key));
     const humans = people.filter(person => person.participantType === 'human');
     if (config.humanSide === undefined ? humans.length !== 0 : humans.length !== 1) {
@@ -366,7 +373,7 @@ export class Arena {
   private ordered(config: TournamentConfig, players: string[]) {
     if (config.seeding === 'random') return shuffle(players, config.seed!);
     if (config.seeding === 'rating') {
-      const values = new Map(this.rankings(config.game, measurementMode(config.fairness)).map(row => [row.variantKey, row.elo]));
+      const values = new Map(this.rankings(config.game, ratingMode(config)).map(row => [row.variantKey, row.elo]));
       const eloFor=(key:string)=>values.get(key+'|'+effortKey(config.efforts[key]??autoEffort))??1500;
       return [...players].sort((a, b) => eloFor(b)-eloFor(a) || a.localeCompare(b));
     }
@@ -593,6 +600,7 @@ export class Arena {
     this.store.transaction(() => {
       if (!resume) for (const match of this.matches(key)) this.interruptTimer(match.id);
       this.store.run('UPDATE tournaments SET status=? WHERE id=?', resume ? 'ACTIVE' : 'PAUSED', key);
+      if(resume)for(const match of this.matches(key))if(match.status==='IN_PROGRESS')this.resumeChessClock(match.id);
       this.audit('tournament', key, resume ? 'RESUMED' : 'PAUSED', {});
     });
     return this.tournament(key);
@@ -624,6 +632,7 @@ export class Arena {
     return { id: row.id, game: row.game_id, gameIndex: row.game_index, revision: row.revision, status: row.status,
       seats: state.players, sides: game.sides, actor: row.status === 'IN_PROGRESS' ? game.getCurrentActor(state) : null,
       result: state.result, board: game.getPublicState(state),
+      ...(row.game_id==='chess'?{captured:chessCaptures(state),chessClock:this.chessClocks.read(row.id)}:{}),
       spectatorBoard: spectator ? game.getSpectatorState(state) : undefined };
   }
   match(key: string, includeEvents = true, spectator = false) {
@@ -694,6 +703,8 @@ export class Arena {
       this.store.run("UPDATE matches SET status='IN_PROGRESS' WHERE id=?", key);
       this.matchEvent(key, 'GAME_STARTED', { index, session });
       this.openDecision(this.srow(session), config);
+      const control=config.game==='chess'?getChessControl(config.gameConfig):undefined;
+      if(control)this.chessClocks.create(session,control,state.turn);
   }
   matchStatus(key: string, resume: boolean, reason?: string) {
     this.store.transaction(() => {
@@ -707,6 +718,7 @@ export class Arena {
       }
       if (!resume) this.interruptTimer(key);
       this.store.run('UPDATE matches SET status=? WHERE id=?', resume ? 'IN_PROGRESS' : 'PAUSED', key);
+      if(resume&&isActive(this.trow(match.tournament_id).status))this.resumeChessClock(key);
       this.matchEvent(key, resume ? 'RESUMED' : 'PAUSED');
     });
     return this.match(key);
@@ -776,6 +788,44 @@ export class Arena {
       ...(session.revision > 0 && config.fairness.contextMode !== 'STATELESS_TURN' ? { continuation: renderPrompt(input, true) } : {}) };
     this.store.run('INSERT INTO decisions VALUES (?,?,?,?,?,?,?,NULL,?)', decisionId, session.id, session.revision, actor, json(packet), attempts, 'OPEN', timestamp());
   }
+  private resumeChessClock(matchId:string){const session=this.latest(matchId);if(session?.status==='IN_PROGRESS')this.chessClocks.resume(session.id,this.state(session).turn);}
+  chessDeadline(matchId:string){
+    const session=this.latest(matchId),clock=session&&this.chessClocks.read(session.id);
+    return clock?.running?Math.max(1,Math.ceil(clock.remainingMs[clock.activeSeat])):undefined;
+  }
+  freshClockPacket(decisionId:string,text:string){
+    const decision=need(this.store.get<DRow>('SELECT * FROM decisions WHERE id=?',decisionId));
+    const session=this.srow(decision.session_id),clock=this.chessClocks.read(session.id);
+    if(!clock)return text;
+    const state=this.state(session),seat=state.players.indexOf(decision.actor) as 0|1;
+    return attachChessClock(text,clock,seat,chessMovesMade(state,seat));
+  }
+  // Called in a transaction. The exact same check is used on submission and
+  // by the independent watchdog: no late response can beat a flag fall.
+  private flagChess(session:SRow,match:MRow,config: TournamentConfig){
+    const clock=this.chessClocks.read(session.id);
+    if(!clock||session.status!=='IN_PROGRESS'||clock.remainingMs[clock.activeSeat]>0)return false;
+    const decision=this.decision(session.id);if(!decision)return false;
+    const previous=this.state(session),result=chessFlagResult(previous,clock.activeSeat);
+    if(result.status==='ongoing')throw new Error('Invalid chess flag result');
+    this.chessClocks.write(session.id,{...clock,running:false});
+    this.store.run("UPDATE decisions SET status='CLOSED' WHERE id=?",decision.id);
+    this.recordMove(session,decision,{...previous,result},[{type:'CHESS_FLAG_FALL',seat:clock.activeSeat,remainingMs:clock.remainingMs,reasonCode:result.reasonCode}],'',timestamp());
+    this.finishGame(match,session,config,result,false);
+    return true;
+  }
+  expireChessClock(matchId:string){
+    return this.store.transaction(()=>{const match=this.mrow(matchId),session=this.latest(matchId);
+      return !!session&&match.status==='IN_PROGRESS'&&isActive(this.trow(match.tournament_id).status)&&this.flagChess(session,match,this.matchConfig(this.trow(match.tournament_id),matchId));});
+  }
+  tickChessClocks(){
+    for(const key of this.chessClocks.runningIds()){
+      const session=this.srow(key);
+      if(session.status!=='IN_PROGRESS'){this.chessClocks.pause(key);continue;}
+      if(!this.expireChessClock(session.match_id))this.chessClocks.checkpoint(key);
+    }
+  }
+  freezeChessClocks(){for(const key of this.chessClocks.runningIds())this.chessClocks.pause(key);}
   currentDecision(matchId: string) {
     const match = this.mrow(matchId);
     const session = this.latest(matchId);
@@ -785,7 +835,9 @@ export class Arena {
       `SELECT a.code FROM response_attempts a JOIN decisions d ON d.id=a.decision_id
         WHERE d.session_id=? AND d.revision=? AND d.actor=? AND a.code IN ('FORMAT_ERROR','SCHEMA_ERROR','ILLEGAL_ACTION')
         ORDER BY a.rowid DESC LIMIT 1`, decision.session_id, decision.revision, decision.actor);
-    const packet = fromJson<Packet>(decision.packet);
+    const stored = fromJson<Packet>(decision.packet);
+    const text=this.freshClockPacket(decision.id,stored.text);
+    const packet={...stored,text,hash:hash(text),...(stored.continuation?{continuation:this.freshClockPacket(decision.id,stored.continuation)}:{})};
     const previous = this.store.get<{ packet: string }>(
       'SELECT packet FROM decisions WHERE session_id=? AND revision<? AND actor=? ORDER BY revision DESC LIMIT 1', session!.id, decision.revision, decision.actor);
     const config = this.matchConfig(this.trow(match.tournament_id), matchId);
@@ -817,7 +869,8 @@ export class Arena {
       this.store.run('UPDATE decisions SET copied_at=COALESCE(copied_at,?) WHERE id=?', timestamp(), key);
       if (recovery) this.matchEvent(this.srow(decision.session_id).match_id, 'RECOVERY_PACKET', { decision: key, actor: decision.actor });
     });
-    return { ok: true };
+    const session=this.srow(decision.session_id);
+    return { ok: true, ...(this.chessClocks.read(session.id)?{decision:this.visibleDecision(session.match_id)}:{}) };
   }
   correct(matchId: string, reason: string) {
     return this.store.transaction(() => {
@@ -829,6 +882,7 @@ export class Arena {
       }
       const config = this.matchConfig(this.trow(match.tournament_id), matchId);
       if (config.humanSide !== undefined) throw conflict('Корректировка хода недоступна в дуэли человека и модели.');
+      if(this.chessClocks.read(session.id))throw conflict('Корректировка хода недоступна при шахматных часах. При необходимости остановите партию.');
       const last = this.events(session.id, 1)[0];
       if (last.events.some(event => typeof event === 'object' && event !== null && 'type' in event && event.type === 'OPERATOR_CORRECTION')) {
         throw conflict('Последнее событие уже является корректировкой.');
@@ -897,6 +951,7 @@ export class Arena {
   }
   private interruptTimer(matchId: string) {
     const session = this.latest(matchId);
+    if(session)this.chessClocks.pause(session.id);
     const decision = session && this.decision(session.id);
     if (decision && this.timerState(decision).state === 'running') {
       this.matchEvent(matchId, 'TIMER_INTERRUPTED', { decision: decision.id, reason: 'OPERATOR_PAUSE' });
@@ -998,6 +1053,8 @@ export class Arena {
         return ignore(referenced && referenced.match_id !== match.id ? 'WRONG_MATCH' : 'STALE_DECISION');
       }
       if ((config.fairness.sourceConfirmationRequired||!!chatProfile(actor.chatProfileId)) && !origin && (!sourceConfirmed || !chatUsed)) return ignore('SOURCE_CONFIRMATION_REQUIRED');
+      const chessClock=this.chessClocks.read(session.id);
+      if(chessClock&&this.flagChess(session,match,config))return {accepted:false,code:'CHESS_FLAG_FALL',remaining:0};
       const timer = config.fairness.timingMode === 'ON' ? this.timerState(decision) : null;
       if (timer && timer.state !== 'received') throw conflict('Сначала отметьте получение ответа.', 'TIMER_REQUIRED');
       const timedOut = echoedId !== null && timer !== null && timer.elapsed > config.fairness.seconds;
@@ -1047,6 +1104,10 @@ export class Arena {
       const next: GameState = state ?? { ...previous, result: win(previous.players.find(p => p !== decision.actor)!, 'TECHNICAL_LOSS') };
       if (next.result.status === 'ongoing' && session.revision + 1 >= 1024) next.result = draw('SAFETY_LIMIT');
       if(origin?.onTiming) measurement=performance.now();
+      if(chessClock){
+        const moved=!!state&&chessMovesMade(next,chessClock.activeSeat)>chessMovesMade(previous,chessClock.activeSeat);
+        this.chessClocks.settle(session.id,chessClock,next.turn,moved,chessMovesMade(next,chessClock.activeSeat),next.result.status==='ongoing');
+      }
       this.recordMove(session, decision, next, technical ? [{ type: 'TECHNICAL_LOSS', code }] : game.getPublicEvents(previous, next),
         parsed.ok && !technical ? parsed.say : '', at);
       origin?.onTiming?.({kind:'judge_persist',durationMs:Math.round(performance.now()-measurement)});
@@ -1104,7 +1165,7 @@ export class Arena {
     const left = players.find(p => p.entrantId === match.a)!;
     const right = players.find(p => p.entrantId === match.b)!;
     if (left.demo || right.demo || [left, right].some(player => player.participantType && player.participantType !== 'fixed_model')) return;
-    const mode = measurementMode(config.fairness);
+    const mode = ratingMode(config);
     const ruleset = games[config.game].rulesetVersion;
     const variant=(player:EntrantSnapshot)=>effortKey(player.effort??fixedEffort(player)??autoEffort);
     const rating = (player:EntrantSnapshot) => this.store.get<{ after_rating: number }>(
@@ -1244,7 +1305,7 @@ export class Arena {
     if (row.game_id !== 'chess') throw conflict('PGN доступен только для шахмат.');
     const state = this.state(row);
     const players = this.entrants(this.mrow(row.match_id).tournament_id);
-    return chessPgn(state, state.players.map(seat => players.find(player => player.entrantId === seat)!.displayName) as Pair<string>);
+    return chessPgn(state, state.players.map(seat => players.find(player => player.entrantId === seat)!.displayName) as Pair<string>,this.chessClocks.read(row.id)?.control);
   }
   rankings(game?: string, mode?: string, filters: { format?: string; provider?: string; participant?: string; ruleset?: string; since?: string; until?: string } = {}) {
     type Row = { participant_id: string; game_id: string; ruleset: string; mode: string; score: number; after_rating: number; result: string;

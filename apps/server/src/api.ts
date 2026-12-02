@@ -57,7 +57,9 @@ export function createServer(options: { store?: Store; logging?: boolean; static
   }); },desktopTraces.save,options.chatApis);
   const streamClosers = new Set<() => void>();
   app.addHook('preClose', async () => { for (const close of streamClosers) close(); await evaluation.close(); });
-  app.addHook('onClose', async () => { await autoplay.close(); await exports.close(); store.db.close(); });
+  const chessWatch=setInterval(()=>{try{arena.tickChessClocks();}catch(err){app.log.error({name:err instanceof Error?err.name:'unknown'},'Chess clock watchdog failed');}},250);
+  chessWatch.unref();
+  app.addHook('onClose', async () => { clearInterval(chessWatch); await autoplay.close(); arena.freezeChessClocks(); await exports.close(); store.db.close(); });
   app.addHook('onRequest', async (request, reply) => {
     if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(request.host || 'localhost')) throw new ArenaError(403, 'HOST', 'Запрос разрешён только с локального адреса.');
     const origin = request.headers.origin;

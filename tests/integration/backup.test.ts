@@ -19,7 +19,7 @@ test('validate and atomically restore a ZIP with SQLite and avatar, reject corru
     const person = arena.saveParticipant({ displayName: 'Before backup', model: 'v1', provider: 'Local', avatar });
     const archive = await createBackup(store);
     const valid = await validateBackup(archive);
-    expect(valid.manifest.schemaVersion).toBe(4);
+    expect(valid.manifest.schemaVersion).toBe(5);
     expect(valid.avatars).toEqual([[avatar, image]]);
     const zip = unzipSync(archive);
     await expect(validateBackup(zipSync({ ...zip, '../escape': strToU8('not allowed') }))).rejects.toMatchObject({ code: 'INVALID_BACKUP' });
