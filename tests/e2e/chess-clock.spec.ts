@@ -65,3 +65,48 @@ test('Arena Desktop automatically starts chess clocks and sends the live prompt'
     expect(mock.turns[0].message).toContain('INCREMENT_MS: 10000');
   }finally{await page.close();await app.close();await mock.close();}
 });
+
+test('history pages display valid and incompatible legacy rows rather than a false empty state',async({page})=>{
+  const store=openStore(':memory:');const {arena,app}=createServer({store});
+  try{
+    const players=['Browser history A','Browser history B'].map(name=>arena.saveParticipant({displayName:name,model:name}));
+    const create=(title:string)=>arena.createCustomMatch({title,game:'chess',entrants:players.map(p=>p.id)});
+    const legacy=create('Legacy record'),good=create('Valid record');
+    const config=store.get<{config:string}>('SELECT config FROM tournaments WHERE id=?',legacy.tournamentId)!.config;
+    store.run('UPDATE tournaments SET config=? WHERE id=?',JSON.stringify({...JSON.parse(config),unknownLegacyField:true}),legacy.tournamentId);
+    const address=await app.listen({port:0,host:'127.0.0.1'});
+    for(const [path,old,newId] of [['matches',legacy.id,good.id],['tournaments',legacy.tournamentId,good.tournamentId],['replays',legacy.session!.id,good.session!.id]] as const){
+      await page.goto(address+'/'+path);
+      await expect(page.locator('a[href="/'+path+'/'+old+'"]')).toBeVisible();
+      await expect(page.locator('a[href="/'+path+'/'+newId+'"]')).toBeVisible();
+      await expect(page.getByText(/unknownLegacyField/)).toBeVisible();
+      await expect(page.getByText('Проверьте поля запроса.',{exact:true})).toHaveCount(0);
+    }
+    await page.goto(address+'/replays/'+legacy.session!.id);
+    await expect(page.getByText('Legacy record',{exact:false}).first()).toBeVisible();
+  }finally{await page.close();await app.close();}
+});
+test('quality chess setup exposes a configurable move limit and delay; expiration preserves the board',async({page})=>{
+  let now=0;
+  const {arena,app}=createServer({store:openStore(':memory:'),clockNow:()=>now});
+  try{
+    const opponent=arena.saveParticipant({displayName:'Quality browser model',model:'Quality browser model'});
+    const address=await app.listen({port:0,host:'127.0.0.1'});
+    await page.goto(address+'/play?game=chess&opponent='+opponent.id+'&chessTime=quality-60');
+    await expect(page.getByLabel('Шахматный контроль времени')).toHaveValue('quality-60');
+    await expect(page.getByLabel('Время на ход')).toHaveValue('60');
+    await expect(page.getByLabel('Компенсация доставки')).toHaveValue('3');
+    await page.getByLabel('Время на ход').selectOption('15');
+    await page.getByLabel('Сторона').selectOption('0');
+    await page.getByRole('button',{name:'Начать игру',exact:true}).click();
+    await page.getByRole('button',{name:'Запустить шахматные часы'}).click();
+    const id=page.url().split('/').at(-1)!;
+    await expect.poll(()=>arena.match(id).session?.chessClock?.running).toBe(true);
+    now=18000;arena.tickChessClocks();
+    await expect(page.getByRole('heading',{name:'Партия на паузе'})).toBeVisible();
+    expect(arena.match(id)).toMatchObject({status:'PAUSED',session:{revision:0,result:{status:'ongoing'}}});
+    await page.getByRole('button',{name:'Продолжить',exact:true}).click();
+    await expect(page.getByRole('heading',{name:/Ваш ход/})).toBeVisible();
+    expect(arena.match(id).session?.chessClock?.remainingMs[0]).toBe(15000);
+  }finally{await page.close();await app.close();}
+});

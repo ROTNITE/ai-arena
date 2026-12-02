@@ -226,7 +226,7 @@ export class Autoplay {
         if(match.session?.chessClock)this.arena.expireChessClock(key);
         const checked=this.arena.match(key,false);
         if(checked.session?.status==='COMPLETED'){match=checked;continue;}
-        if(checked.status==='PAUSED'&&checked.session?.chessClock?.control.mode==='per_move')throw new ArenaError(409,'CHESS_MOVE_TIMEOUT','Лимит хода истёк. Позиция сохранена; продолжите партию.');
+        if(checked.status==='PAUSED'&&checked.session?.chessClock?.control.mode==='per_move')throw new ArenaError(409,'CHESS_MOVE_TIMEOUT','Лимит хода истёк. Позиция сохранена без поражения; продолжите партию.');
         match=checked;
         const decision=this.arena.currentDecision(key);
         if(!decision || match.status!=='IN_PROGRESS' || !match.session) throw new ArenaError(409,'DESKTOP_DECISION','Нет открытого решения для автоигры.');
@@ -277,7 +277,7 @@ export class Autoplay {
         // returns the same account id after a restart or partial response.
         // Within that run keep the per-player/per-game isolation unchanged.
         const chatId=uuidSeed(['ai-arena-direct-v2',job.id,match.session.id,player.entrantId,modelId,account??'',decision.contextMode,
-          decision.contextMode==='STATELESS_TURN'?decision.id:'',recoveryEpoch||''].join('/'));
+          decision.contextMode==='STATELESS_TURN'?decision.id:'',...(recoveryEpoch?[String(recoveryEpoch)]:[])].join('/'));
         const trace=this.trace(job,{kind:'move',sessionId:match.session.id,decisionId:decision.id,modelId:reportModel(modelId),
           revision:decision.revision,game:match.session.game,contextMode:decision.contextMode,transport:'arena_desktop'});
         job.piece=trace;

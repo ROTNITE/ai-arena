@@ -20,8 +20,8 @@ export class ChessClocks {
   }
   create(id:string,control:ChessTimeControl,seat:0|1){
     const ms=control.baseSeconds*1000;
-    this.store.run('INSERT INTO chess_clocks(session_id,control,white_ms,black_ms,seat,running,started,anchor_ms) VALUES(?,?,?,?,?,0,0,?)',id,json(control),ms,ms,seat,Math.floor(this.now()));
-    if(this.hasDelay)this.store.run('UPDATE chess_clocks SET delay_ms=? WHERE session_id=?',(control.delaySeconds??0)*1000,id);
+    if(this.hasDelay)this.store.run('INSERT INTO chess_clocks(session_id,control,white_ms,black_ms,seat,running,started,anchor_ms,delay_ms) VALUES(?,?,?,?,?,0,0,?,?)',id,json(control),ms,ms,seat,Math.floor(this.now()),(control.delaySeconds??0)*1000);
+    else this.store.run('INSERT INTO chess_clocks(session_id,control,white_ms,black_ms,seat,running,started,anchor_ms) VALUES(?,?,?,?,?,0,0,?)',id,json(control),ms,ms,seat,Math.floor(this.now()));
   }
   read(id:string):ChessClockView|undefined{
     if(!this.supported)return;
@@ -34,9 +34,9 @@ export class ChessClocks {
     return {control:chessTimeControlSchema.parse(JSON.parse(r.control)),remainingMs,activeSeat:r.seat,running:!!r.running,started:!!r.started,delayRemainingMs:Math.max(0,delay-elapsed)};
   }
   write(id:string,clock:ChessClockView){
-    this.store.run('UPDATE chess_clocks SET white_ms=?,black_ms=?,seat=?,running=?,started=?,anchor_ms=? WHERE session_id=?',
-      ...clock.remainingMs,clock.activeSeat,Number(clock.running),Number(clock.started),Math.floor(this.now()),id);
-    if(this.hasDelay)this.store.run('UPDATE chess_clocks SET delay_ms=? WHERE session_id=?',clock.delayRemainingMs??0,id);
+    const fields=[...clock.remainingMs,clock.activeSeat,Number(clock.running),Number(clock.started),Math.floor(this.now())];
+    if(this.hasDelay)this.store.run('UPDATE chess_clocks SET white_ms=?,black_ms=?,seat=?,running=?,started=?,anchor_ms=?,delay_ms=? WHERE session_id=?',...fields,clock.delayRemainingMs??0,id);
+    else this.store.run('UPDATE chess_clocks SET white_ms=?,black_ms=?,seat=?,running=?,started=?,anchor_ms=? WHERE session_id=?',...fields,id);
   }
   pause(id:string){const c=this.read(id);if(c&&c.running)this.write(id,{...c,running:false});}
   resume(id:string,seat:0|1){const c=this.read(id);if(c&&!c.running){

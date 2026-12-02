@@ -484,3 +484,17 @@ test('history lists keep every saved row visible when one stored tournament conf
     expect(store.get<{config:string}>('SELECT config FROM tournaments WHERE id=?',old.tournamentId)?.config).toBe(damaged);
   }finally{await app.close();}
 });
+
+test('legacy optional false markers load without rewriting stored configs or changing a game',()=>{
+  const store=openStore(':memory:');try{
+    const arena=new Arena(store);
+    const players=['Legacy A','Legacy B'].map(name=>arena.saveParticipant({displayName:name,model:name}));
+    const tour=arena.createTournament({title:'Legacy flags',game:'chess',entrants:players.map(p=>p.id)});
+    const row=store.get<{config:string}>('SELECT config FROM tournaments WHERE id=?',tour.id)!;
+    const raw=JSON.stringify({...JSON.parse(row.config),customMatch:false,humanRelay:false,humanAutomatic:false,humanSide:null});
+    store.run('UPDATE tournaments SET config=? WHERE id=?',raw,tour.id);
+    expect(arena.tournament(tour.id).customMatch).toBeUndefined();
+    expect(arena.tournaments().find(t=>t.id===tour.id)?.listIssue).toBeUndefined();
+    expect(store.get<{config:string}>('SELECT config FROM tournaments WHERE id=?',tour.id)?.config).toBe(raw);
+  }finally{store.db.close();}
+});

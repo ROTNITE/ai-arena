@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { mkdtempSync,rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { expect,test } from 'vitest';
 import { Arena } from '../../apps/server/src/services/arena.js';
 import { createServer } from '../../apps/server/src/api.js';
@@ -186,5 +189,106 @@ test('human verification freezes the clock and does not waste the model bank',as
     expect(clock(arena,match.id).remainingMs).toEqual([15000,15000]);
     resume();await expect.poll(()=>arena.match(match.id).session?.revision).toBe(1);
     expect(clock(arena,match.id)).toMatchObject({remainingMs:[16000,15000],activeSeat:1,running:true});
+  }finally{await app.close();await mock.close();}
+});
+
+test('symmetric delivery delay is consumed once across checkpoints, pause, invalid attempts and the hard flag',()=>{
+  let now=0;const store=openStore(':memory:');const arena=new Arena(store,()=>now);
+  try{
+    const match=setup(arena,{baseSeconds:15,incrementSeconds:2,delaySeconds:3}),id=match.id;
+    arena.startChessClock(id);now=1000;arena.tickChessClocks();
+    expect(clock(arena,id)).toMatchObject({remainingMs:[15000,15000],delayRemainingMs:2000});
+    now=1500;arena.matchStatus(id,false);
+    expect(clock(arena,id).delayRemainingMs).toBe(1500);
+    now=50000;arena.matchStatus(id,true);now+=1500;
+    expect(clock(arena,id)).toMatchObject({remainingMs:[15000,15000],delayRemainingMs:0});
+    now+=1000;expect(human(arena,id,move('e2e5')).accepted).toBe(false);
+    expect(clock(arena,id)).toMatchObject({remainingMs:[14000,15000],delayRemainingMs:0});
+    now+=1000;expect(human(arena,id,move('e2e4')).accepted).toBe(true);
+    expect(clock(arena,id)).toMatchObject({remainingMs:[15000,15000],activeSeat:1,delayRemainingMs:3000});
+    expect(arena.currentDecision(id)?.packet.text).toContain('TURN_DELAY_REMAINING_MS: 3000');
+    now+=17999;arena.tickChessClocks();expect(clock(arena,id).remainingMs[1]).toBe(1);
+    now+=1;arena.tickChessClocks();
+    expect(arena.match(id).session?.result).toMatchObject({reasonCode:'CHESS_FLAG_FALL'});
+  }finally{store.db.close();}
+});
+
+test('schema 5 upgrades in place and retains a legacy game with no free time',()=>{
+  const directory=mkdtempSync(join(tmpdir(),'arena-clock-migrate-')),path=join(directory,'arena.sqlite');
+  let store=openStore(path,5),now=0;
+  try{
+    const old=new Arena(store,()=>now),match=setup(old,blitz);
+    old.startChessClock(match.id);now=1000;old.tickChessClocks();old.matchStatus(match.id,false);
+    store.db.close();store=openStore(path);
+    const recovered=new Arena(store,()=>now);
+    expect(store.get<{user_version:number}>('PRAGMA user_version')?.user_version).toBe(6);
+    expect(clock(recovered,match.id)).toMatchObject({remainingMs:[179000,180000],delayRemainingMs:0,running:false});
+    expect(recovered.match(match.id).session?.revision).toBe(0);
+    expect(store.db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+  }finally{store.db.close();rmSync(directory,{recursive:true,force:true});}
+});
+
+test('manual quality clock expires without changing position, resets on explicit resume and never affects Elo',()=>{
+  let now=0;const store=openStore(':memory:');const arena=new Arena(store,()=>now);
+  try{
+    const players=['Quality A','Quality B'].map(name=>arena.saveParticipant({displayName:name,model:name}));
+    const m=arena.createCustomMatch({title:'Quality',game:'chess',entrants:players.map(p=>p.id),gameConfig:{timeControl:{mode:'per_move',baseSeconds:15,incrementSeconds:0,delaySeconds:3}}});
+    const id=m.id,d=arena.currentDecision(id)!;arena.startChessClock(id);
+    now=18000;expect(model(arena,id,move('e2e4'))).toMatchObject({accepted:false,code:'CHESS_MOVE_TIMEOUT'});
+    expect(arena.match(id)).toMatchObject({status:'PAUSED',session:{revision:0,result:{status:'ongoing'}}});
+    expect(arena.currentDecision(id)?.id).toBe(d.id);expect(arena.currentDecision(id)?.attempts).toBe(0);
+    expect(arena.currentDecision(id)?.packet.text).toContain('PER_MOVE_UNRATED');
+    arena.matchStatus(id,true);
+    expect(clock(arena,id)).toMatchObject({remainingMs:[15000,15000],delayRemainingMs:0,running:true});
+    now+=2000;expect(model(arena,id,move('e2e4')).accepted).toBe(true);
+    expect(clock(arena,id)).toMatchObject({remainingMs:[13000,15000],delayRemainingMs:3000,activeSeat:1});
+    expect(model(arena,id,{type:'resign'}).accepted).toBe(true);
+    expect(arena.match(id).status).toBe('COMPLETED');
+    expect(arena.rankings('chess')).toEqual([]);
+  }finally{store.db.close();}
+});
+
+test('quality timeout retries the exact Desktop model once with fresh chat and no extra grace, then accepts its own move',async()=>{
+  let now=0;
+  const mock=await fakeDesktop((res,send,index)=>{if(index===1){now+=1000;done(res,send,answer(send,'e2e4'));}});
+  const {arena,autoplay,app}=createServer({store:openStore(':memory:'),desktop:new ArenaDesktop(mock.port),clockNow:()=>now});
+  try{
+    const opponentId=(await autoplay.sync()).ids[0];
+    const m=arena.createHumanMatch({game:'chess',opponentId,side:1,automatic:true,gameConfig:{timeControl:{mode:'per_move',baseSeconds:15,incrementSeconds:0,delaySeconds:3}}});
+    autoplay.start(m.id,{profile:'fast'});await expect.poll(()=>mock.turns.length).toBe(1);
+    now=18000;
+    await expect.poll(()=>arena.match(m.id).session?.revision).toBe(1);
+    await expect.poll(()=>autoplay.status(m.id)?.phase).toBe('human_turn');
+    expect(mock.turns).toHaveLength(2);expect(mock.stops).toHaveLength(1);
+    expect(mock.turns[1].model_id).toBe(mock.turns[0].model_id);
+    expect(mock.turns[1].chat_id).not.toBe(mock.turns[0].chat_id);
+    expect(decisionId(mock.turns[1])).toBe(decisionId(mock.turns[0]));
+    expect(mock.turns[1].message).toContain('RETRY: 1');
+    expect(mock.turns[1].message).toContain('TURN_DELAY_REMAINING_MS: 0');
+    expect(clock(arena,m.id)).toMatchObject({remainingMs:[14000,15000],delayRemainingMs:3000,activeSeat:1});
+    expect(arena.qualityRetryUsed(m.session!.id,0)).toBe(true);
+    expect(arena.match(m.id).session?.result.status).toBe('ongoing');
+  }finally{await app.close();await mock.close();}
+});
+
+test('quality timeout never loops retries or declares a winner, even after manual resume',async()=>{
+  let now=0;
+  const mock=await fakeDesktop(()=>{/* no completed response */});
+  const {arena,autoplay,app}=createServer({store:openStore(':memory:'),desktop:new ArenaDesktop(mock.port),clockNow:()=>now});
+  try{
+    const opponentId=(await autoplay.sync()).ids[0];
+    const m=arena.createHumanMatch({game:'chess',opponentId,side:1,automatic:true,gameConfig:{timeControl:{mode:'per_move',baseSeconds:15,incrementSeconds:0}}});
+    autoplay.start(m.id);await expect.poll(()=>mock.turns.length).toBe(1);
+    now=15000;await expect.poll(()=>mock.turns.length).toBe(2);
+    now=30000;await expect.poll(()=>autoplay.status(m.id)?.phase).toBe('paused');
+    expect(mock.turns).toHaveLength(2);
+    expect(arena.match(m.id)).toMatchObject({status:'PAUSED',session:{revision:0,result:{status:'ongoing'}}});
+    expect(arena.qualityRetryUsed(m.session!.id,0)).toBe(true);
+    expect(arena.currentDecision(m.id)?.attempts).toBe(0);
+    expect(arena.rankings()).toEqual([]);
+    autoplay.start(m.id);await expect.poll(()=>mock.turns.length).toBe(3);
+    now=45000;await expect.poll(()=>autoplay.status(m.id)?.phase).toBe('paused');
+    expect(mock.turns).toHaveLength(3);expect(mock.stops).toHaveLength(3);
+    expect(arena.match(m.id).session?.revision).toBe(0);
   }finally{await app.close();await mock.close();}
 });

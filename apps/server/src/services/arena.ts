@@ -268,7 +268,7 @@ export class Arena {
       ...fairness, commentsEnabled: legacyComments,
       speechMode: fairness.speechMode ?? (legacyComments ? 'DIALOGUE' : 'REPLAY_ONLY'),
     } });
-    if(!parsed.success)throw new ArenaError(409,'STORED_CONFIG','Сохранённый регламент '+row.id+' несовместим: '+parsed.error.issues.map(issue=>(issue.path.join('.')||'config')+' ('+issue.code+')').join('; ')+'. Данные не изменены.');
+    if(!parsed.success)throw new ArenaError(409,'STORED_CONFIG','Сохранённый регламент '+row.id+' несовместим: '+parsed.error.issues.map(issue=>(issue.path.join('.')||'config')+' ('+issue.code+(issue.code==='unrecognized_keys'?': '+issue.keys.join(', '):'')+')').join('; ')+'. Данные не изменены.');
     return parsed.data;
   }
   private matchConfig(row: TRow, matchId: string) {
@@ -280,6 +280,17 @@ export class Arena {
   private entrants(key: string) {
     return this.store.all<ERow>('SELECT * FROM tournament_entrants WHERE tournament_id=? ORDER BY seed_rank', key)
       .map(row => ({ ...cleanModelProfile(fromJson<EntrantSnapshot>(row.snapshot)), entrantId: row.id, seedRank: row.seed_rank }));
+  }
+  private listedParticipants(key:string,match:MRow){
+    try{return {participants:this.entrants(key).filter(p=>p.entrantId===match.a||p.entrantId===match.b),issue:undefined as string|undefined};}
+    catch{
+      const participants=this.store.all<ERow>('SELECT * FROM tournament_entrants WHERE tournament_id=? ORDER BY seed_rank',key).filter(p=>p.id===match.a||p.id===match.b).map(row=>{
+        let name='Участник '+row.participant_id.slice(0,8);
+        try{const snapshot=JSON.parse(row.snapshot);if(typeof snapshot?.displayName==='string'&&snapshot.displayName.trim())name=snapshot.displayName.slice(0,80);}catch{/* fallback name */}
+        return {id:row.participant_id,entrantId:row.id,displayName:name};
+      });
+      return {participants,issue:'Не удалось прочитать один из сохранённых профилей участников.'};
+    }
   }
   private rounds(key: string) { return this.store.all<Round>('SELECT id,number,label FROM rounds WHERE tournament_id=? ORDER BY number', key); }
   private matches(key: string) { return this.store.all<MRow>('SELECT * FROM matches WHERE tournament_id=? ORDER BY round_id,slot', key); }
@@ -705,8 +716,14 @@ export class Arena {
   matchList() {
     return this.store.all<MRow>("SELECT * FROM matches WHERE status<>'BYE' ORDER BY rowid DESC").map(row => {
       const tournament = this.listedTour(this.trow(row.tournament_id));
-      return { ...this.matchSummary(row), title: tournament.title, game: tournament.game, gameTitle: tournament.gameTitle, customMatch: tournament.customMatch, humanSide: tournament.humanSide,listIssue:tournament.listIssue,
-        participants: this.entrants(row.tournament_id).filter(p => p.entrantId === row.a || p.entrantId === row.b) };
+      const people=this.listedParticipants(row.tournament_id,row);
+      let summary:ReturnType<Arena['matchSummary']>,resultIssue:string|undefined;
+      try{summary=this.matchSummary(row);}catch{
+        summary={id:row.id,tournamentId:row.tournament_id,roundId:row.round_id,slot:row.slot,players:[row.a,row.b],status:row.status,score:[row.score_a,row.score_b],result:null};
+        resultIssue='Не удалось прочитать сохранённый результат матча.';
+      }
+      return { ...summary, title: tournament.title, game: tournament.game, gameTitle: tournament.gameTitle, customMatch: tournament.customMatch, humanSide: tournament.humanSide,
+        listIssue:[tournament.listIssue,people.issue,resultIssue].filter(Boolean).join(' ')||undefined,participants:people.participants };
     });
   }
   startMatch(key: string) {
@@ -1339,9 +1356,9 @@ export class Arena {
     return this.store.all<SRow>('SELECT * FROM game_sessions ORDER BY rowid DESC').map(session => {
       const match = this.mrow(session.match_id);
       const tour = this.listedTour(this.trow(match.tournament_id));
-      return { id: session.id, title: tour.title, game: session.game_id, gameTitle: games[session.game_id]?.title??tour.gameTitle, revision: session.revision,listIssue:tour.listIssue,
-        createdAt: session.created_at, exported: exported.has(session.id),
-        names: this.entrants(match.tournament_id).filter(p => p.entrantId === match.a || p.entrantId === match.b).map(p => p.displayName) };
+      const people=this.listedParticipants(match.tournament_id,match);
+      return { id: session.id, title: tour.title, game: session.game_id, gameTitle: games[session.game_id]?.title??tour.gameTitle, revision: session.revision,listIssue:[tour.listIssue,people.issue].filter(Boolean).join(' ')||undefined,
+        createdAt: session.created_at, exported: exported.has(session.id),names:people.participants.map(p=>p.displayName) };
     });
   }
   replay(key: string, spectator = false) {

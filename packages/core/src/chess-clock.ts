@@ -115,7 +115,7 @@ export function compactTimedChessPacket(text:string) {
     for(const choice of raw.choices){
       if(!choice||typeof choice!=='object')return text;
       if(choice.type==='move'){
-        if(Object.keys(choice).some(k=>!['type','from','to','promotion'].includes(k))||!(/^[a-h][1-8]$/.test(choice.from)&&/^[a-h][1-8]$/.test(choice.to))||(choice.promotion!=null&&!/^[qrbn]$/.test(choice.promotion)))return text;
+        if(Object.keys(choice).some(k=>!['type','from','to','promotion'].includes(k))||!(typeof choice.from==='string'&&typeof choice.to==='string'&&/^[a-h][1-8]$/.test(choice.from)&&/^[a-h][1-8]$/.test(choice.to))||(choice.promotion!=null&&!(typeof choice.promotion==='string'&&/^[qrbn]$/.test(choice.promotion))))return text;
         moves.push(choice.from+choice.to+(choice.promotion??''));
       }else{
         if(!['resign','offer_draw','accept_draw','decline_draw'].includes(choice.type)||Object.keys(choice).length!==1)return text;

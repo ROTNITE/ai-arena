@@ -1,5 +1,5 @@
 import { expect,test } from 'vitest';
-import { attachChessClock,chessCategory,chessControlKey,chessMoveBudget,chessTimeControlSchema,chessTimePresets,clockPrompt,type ChessClockView } from '../../packages/core/src/chess-clock.js';
+import { attachChessClock,chessCategory,chessControlKey,chessMoveBudget,chessTimeControlSchema,chessTimePresets,clockPrompt,compactTimedChessPacket,chessRatingKey,type ChessClockView } from '../../packages/core/src/chess-clock.js';
 import { games } from '../../packages/core/src/registry.js';
 import { chessCaptures,chessCaptureTimeline,chessFlagResult,chessPgn } from '../../packages/core/src/games/chess.js';
 import type { GameState } from '../../packages/core/src/game.js';
@@ -54,4 +54,37 @@ test('flagging side loses unless opponent cannot mate; PGN records time control'
   expect(chessFlagResult(bare,1)).toMatchObject({winnerId:'white',reasonCode:'CHESS_FLAG_FALL'});
   expect(chessFlagResult(position('7k/8/8/8/8/8/N7/K7 w - - 0 1'),1)).toMatchObject({status:'draw'});
   expect(chessPgn(start(),['White','Black'],{baseSeconds:180,incrementSeconds:2})).toContain('[TimeControl "180+2"]');
+});
+
+test('delay and quality options preserve old rating keys and distinguish the new rules',()=>{
+  const base={baseSeconds:180,incrementSeconds:2};
+  expect(chessRatingKey(base)).toBe('180:2:0:0:auto120');
+  expect(chessRatingKey({...base,delaySeconds:0})).toBe(chessRatingKey(base));
+  expect(chessRatingKey({...base,delaySeconds:3})).not.toBe(chessRatingKey(base));
+  const quality={mode:'per_move' as const,baseSeconds:60,incrementSeconds:0,delaySeconds:3};
+  expect(chessTimeControlSchema.safeParse(quality).success).toBe(true);
+  for(const bad of [{...quality,incrementSeconds:1},{...quality,baseSeconds:301},{...quality,autoPauseSeconds:60},{...base,delaySeconds:11}])expect(chessTimeControlSchema.safeParse(bad).success).toBe(false);
+  const c:ChessClockView={control:quality,remainingMs:[60000,60000],activeSeat:0,running:true,started:true,delayRemainingMs:2500};
+  const text=clockPrompt(c,0,0,true,true);
+  expect(text).toContain('CLOCK_POLICY: PER_MOVE_UNRATED');expect(text).toContain('HARD_DEADLINE_MS: 62500');
+  expect(text).toContain('RETRY: 1');expect(text).toContain('MOVE_LIMIT_MS: 60000');
+  expect(text).not.toContain('MAX_AUTOMATIC_WAIT_MS');
+  expect(chessMoveBudget(c,0,0,true).targetMs).toBe(34200);
+});
+test('compact timed packet represents every legal chess choice without changing the JSON reply protocol',()=>{
+  const states=[start(),position('1r5k/P7/8/8/8/8/8/7K w - - 0 1'),position('r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1')];
+  for(const state of states){
+    const choices=games.chess.getLegalActions(state,state.players[state.turn]).choices!;
+    const packet='DECISION_ID: test\n[LEGAL_ACTIONS]\n'+JSON.stringify({schema:{large:'schema'},choices})+'\n[/LEGAL_ACTIONS]\n[RESPONSE_FORMAT]\nACTION\n[/RESPONSE_FORMAT]';
+    const short=compactTimedChessPacket(packet);
+    const decoded=JSON.parse(short.split('[LEGAL_ACTIONS]\n')[1].split('\n[/LEGAL_ACTIONS]')[0]) as {moves:string[];otherActions:unknown[]};
+    const reconstructed=[...decoded.moves.map(uci=>({type:'move',from:uci.slice(0,2),to:uci.slice(2,4),promotion:uci[4]??null})),...decoded.otherActions];
+    expect(reconstructed).toEqual(choices);
+    expect(compactTimedChessPacket(short)).toBe(short);
+    expect(short).toContain('[RESPONSE_FORMAT]\nACTION');
+    expect(Buffer.byteLength(short)).toBeLessThan(Buffer.byteLength(packet));
+  }
+  expect(compactTimedChessPacket('unrecognized')).toBe('unrecognized');
+  const unknown='\n[LEGAL_ACTIONS]\n{"choices":[{"type":"move","from":"a1","to":"a2","custom":true}]}\n[/LEGAL_ACTIONS]';
+  expect(compactTimedChessPacket(unknown)).toBe(unknown);
 });
