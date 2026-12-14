@@ -3,29 +3,35 @@ import {Cube,scramble,type Cubie,type Face} from './cubic-engine.js';
 import {random} from './random.js';
 export const cubeRulesVersion='cubic-race-v1';
 export const cubeFastRulesVersion='cubic-race-v2';
+export const cubeSoloRulesVersion='cubic-solo-v1';
 export const maxCubeParticipants=8;
 export const cubeDifficulties=[
  {label:'Новичок',turns:2},{label:'Ученик',turns:4},{label:'Любитель',turns:6},{label:'Продвинутый',turns:8},
  {label:'Опытный',turns:12},{label:'Эксперт',turns:16},{label:'Мастер',turns:22},{label:'Экстремальный',turns:30},
 ] as const;
-export const cubeModes={speedsolve:'Speedsolve — скорость',step:'Step-by-step — короткие серии',fewest:'Fewest Moves — минимум ходов'} as const;
+export const cubeModes={speedsolve:'Speedsolve — скорость',step:'Step-by-step — короткие серии',fewest:'Fewest Moves — минимум ходов',solo:'Одиночная сборка — без лимитов'} as const;
 export const cubeSettingsSchema=z.strictObject({
  difficulty:z.number().int().min(1).max(8).default(2),
- mode:z.enum(['speedsolve','step','fewest']).default('step'),
+ mode:z.enum(['speedsolve','step','fewest','solo']).default('step'),
  requestSeconds:z.number().int().min(5).max(120).default(25),
  parallel:z.number().int().min(1).max(8).default(2),
  pacingMs:z.number().int().min(500).max(6000).default(3000),
 });
 export type CubeSettings=z.infer<typeof cubeSettingsSchema>;
-export const cubeBatchLimit=(mode:CubeSettings['mode'])=>mode==='step'?5:mode==='fewest'?80:30;
+export const cubeBatchLimit=(mode:CubeSettings['mode'])=>mode==='step'?5:mode==='fewest'||mode==='solo'?80:30;
 export const cubeConfigSchema=z.strictObject({
  title:z.string().trim().min(1).max(120),
- participantIds:z.array(z.string().uuid()).min(2).max(maxCubeParticipants).refine(v=>new Set(v).size===v.length,'Участники должны быть уникальны'),
+ participantIds:z.array(z.string().uuid()).min(1).max(maxCubeParticipants).refine(v=>new Set(v).size===v.length,'Участники должны быть уникальны'),
  format:z.enum(['single','ao5']).default('ao5'),
- limitSeconds:z.number().int().min(15).max(600).default(180),
+ limitSeconds:z.number().int().min(15).max(600).nullable().default(180),
  seed:z.string().trim().min(1).max(128).optional(),
  settings:cubeSettingsSchema.optional(),
-}).refine(c=>c.settings?.mode!=='fewest'||c.format==='single',{path:['format'],message:'Fewest Moves использует одну сборку'});
+}).superRefine((c,ctx)=>{
+ const solo=c.settings?.mode==='solo';
+ if(solo?c.participantIds.length!==1:c.participantIds.length<2)ctx.addIssue({code:'custom',path:['participantIds'],message:solo?'Одиночная сборка требует одну модель':'Для гонки нужны минимум две модели'});
+ if((solo||c.settings?.mode==='fewest')&&c.format!=='single')ctx.addIssue({code:'custom',path:['format'],message:'Этот режим использует одну сборку'});
+ if(!solo&&c.limitSeconds===null)ctx.addIssue({code:'custom',path:['limitSeconds'],message:'Для гонки требуется лимит времени'});
+}).transform(c=>({...c,limitSeconds:c.settings?.mode==='solo'?null:c.limitSeconds}));
 export type CubeConfig=z.infer<typeof cubeConfigSchema>;
 export const cubeMoveSchema=z.string().regex(/^[RLUDFB](?:'|2)?$/);
 export const cubeActionSchema=z.strictObject({moves:z.array(cubeMoveSchema).min(1).max(80)});
@@ -96,14 +102,36 @@ export function parseFastCubeReply(raw:string,id:string,maxMoves:number):string[
  const parsed=z.array(cubeMoveSchema).min(1).max(Math.min(80,maxMoves)).safeParse(moves);
  return parsed.success?parsed.data:null;
 }
+// Solo has no game-level time, move or request budget.
+export function cubeSoloPrompt(cube:Cube,id:string,elapsedMs:number,previous:string[],feedback?:string){
+ return [
+  'Independent Rubik 3x3 solve. Solve the actual current cube without external tools. There is no total time, move or request limit. Return useful consecutive turns promptly; do not invent a solved state.',
+  'Face notation: U R F D L B clockwise viewed from outside; apostrophe counterclockwise, 2 half-turn. Facelets row-major; U top borders B, D top borders F, side top borders U. Each letter is the fixed center color.',
+  'FACELETS: '+JSON.stringify(cubeFacelets(cube)),
+  'MATCHING_STICKERS: '+cube.progress()+'/54; ELAPSED_MS: '+Math.max(0,Math.floor(elapsedMs))+'; TOTAL_APPLIED_MOVES: '+previous.length,
+  'LAST_ACCEPTED_MOVES: '+(previous.slice(-24).join(' ')||'none'),
+  ...(feedback?['FEEDBACK: '+feedback]:[]),
+  'Plan several consecutive moves together. For a near-solved cube, reason about the exact misplaced pieces and inverse turns rather than applying a generic algorithm blindly. Avoid repeating ineffective sequences. Return 1–80 legal turns per message; the server applies them and gives you the new state. The message size bound is not a total solve limit.',
+  'Output exactly two lines, no prose:','DECISION_ID: '+id,'MOVES: <space-separated face turns; replace this placeholder>',
+ ].join('\n');
+}
+export type CubeTimelinePoint={atMs:number;moveCount:number};
+export function cubeElapsedMs(lane:Pick<CubeLane,'elapsedMs'|'elapsedSince'>,now=Date.now()){
+ return Math.max(0,(lane.elapsedMs??0)+(lane.elapsedSince===undefined?0:Math.max(0,now-lane.elapsedSince)));
+}
+export function cubeReplayMoveCount(points:readonly CubeTimelinePoint[],atMs:number){
+ let low=0,high=points.length;
+ while(low<high){const mid=Math.floor((low+high)/2);if(points[mid].atMs<=atMs)low=mid+1;else high=mid}
+ return low?points[low-1].moveCount:0;
+}
 export type CubeLanePhase='queued'|'connecting'|'dispatching'|'waiting'|'provider_wait'|'reasoning'|'answering'|'checking'|'cooldown'|'stopping'|'done';
 export type CubeLaneStatus='waiting'|'solving'|'solved'|'dnf'|'error'|'cancelled';
-export type CubeLane={participantId:string;status:CubeLaneStatus;board:Cubie[];progress:number;moves:string[];requests:number;invalidReplies:number;timeMs?:number;errorCode?:string;phase?:CubeLanePhase;activeMs?:number;activeSince?:number;timeouts?:number;rateRetries?:number;retryAt?:number;rateUntil?:number;rateScope?:string;rateOrigin?:'provider'|'cached';rateObservedAt?:number;rateAccountKey?:string;lastIssue?:string};
+export type CubeLane={participantId:string;status:CubeLaneStatus;board:Cubie[];progress:number;moves:string[];requests:number;invalidReplies:number;timeMs?:number;errorCode?:string;phase?:CubeLanePhase;activeMs?:number;activeSince?:number;timeouts?:number;rateRetries?:number;retryAt?:number;rateUntil?:number;rateScope?:string;rateOrigin?:'provider'|'cached';rateObservedAt?:number;rateAccountKey?:string;lastIssue?:string;elapsedMs?:number;elapsedSince?:number;timeline?:CubeTimelinePoint[]};
 export type CubeRound={index:number;initial:Cubie[];startedAt?:number;finishedAt?:number;lanes:CubeLane[]};
 export type CubeStartCooldown={participantId:string;scope:string;until:number};
 export type CubeEntrant={id:string;displayName:string;modelId?:string;profileId?:string;color?:string};
 export type CubeRaceStatus='draft'|'preparing'|'running'|'completed'|'cancelled'|'interrupted';
-export type CubeRace={id:string;title:string;format:CubeConfig['format'];limitSeconds:number;seed?:string;seedHash:string;status:CubeRaceStatus;createdAt:number;rulesVersion:string;entrants:CubeEntrant[];rounds:CubeRound[];errorCode?:string;settings?:CubeSettings};
+export type CubeRace={id:string;title:string;format:CubeConfig['format'];limitSeconds:number|null;seed?:string;seedHash:string;status:CubeRaceStatus;createdAt:number;rulesVersion:string;entrants:CubeEntrant[];rounds:CubeRound[];errorCode?:string;settings?:CubeSettings};
 export type CubeStanding={participantId:string;solved:number;bestMs:number|null;averageMs:number|null;complete:boolean;rank:number|null;bestMoves?:number|null};
 export function cubeStandings(race:Pick<CubeRace,'format'|'entrants'|'rounds'|'status'|'settings'>):CubeStanding[]{
  const count=race.format==='ao5'?5:1;
@@ -119,6 +147,6 @@ export function cubeStandings(race:Pick<CubeRace,'format'|'entrants'|'rounds'|'s
  const fewest=race.settings?.mode==='fewest';
  const metric=(x:CubeStanding)=>fewest?x.bestMoves??null:race.format==='ao5'?x.averageMs:x.bestMs;
  rows.sort((a,b)=>(metric(a)??Infinity)-(metric(b)??Infinity)||(a.bestMs??Infinity)-(b.bestMs??Infinity)||a.participantId.localeCompare(b.participantId));
- if(race.status==='completed')for(let i=0;i<rows.length;i++){const row=rows[i],prev=rows[i-1];if(!row.complete||metric(row)===null)continue;row.rank=prev&&metric(prev)===metric(row)&&(fewest||prev.bestMs===row.bestMs)?prev.rank:i+1;}
+ if(race.status==='completed'&&race.settings?.mode!=='solo')for(let i=0;i<rows.length;i++){const row=rows[i],prev=rows[i-1];if(!row.complete||metric(row)===null)continue;row.rank=prev&&metric(prev)===metric(row)&&(fewest||prev.bestMs===row.bestMs)?prev.rank:i+1;}
  return rows;
 }
