@@ -56,8 +56,8 @@ export function createServer(options: { store?: Store; logging?: boolean; static
   const chatApis=options.chatApis??new ChatApis();
   const autoplay = new Autoplay(arena, desktop, decision => { void autoBackup(decision).catch(err => {
     app.log.warn({ name: err instanceof Error ? err.name : 'unknown' }, 'Automatic backup failed');
-  }); },desktopTraces.save,chatApis);
-  const cubeRaces=new CubeRaces(store,arena,desktop,chatApis,()=>autoplay.reserveExternal());
+  }); },desktopTraces.save,chatApis,(account,sentAt)=>{cubeRaces.noteDesktopSuccess(account,sentAt)});
+  const cubeRaces:CubeRaces=new CubeRaces(store,arena,desktop,chatApis,()=>autoplay.reserveExternal());
   const streamClosers = new Set<() => void>();
   app.addHook('preClose', async () => { for (const close of streamClosers) close(); await evaluation.close(); });
   const chessWatch=setInterval(()=>{try{arena.tickChessClocks();}catch(err){app.log.error({name:err instanceof Error?err.name:'unknown'},'Chess clock watchdog failed');}},250);
@@ -212,7 +212,8 @@ export function createServer(options: { store?: Store; logging?: boolean; static
   app.get(prefix+'/cube-races',()=>cubeRaces.list());
   app.post(prefix+'/cube-races',(request,reply)=>reply.code(201).send(cubeRaces.create(request.body)));
   app.get(prefix+'/cube-races/:id',request=>cubeRaces.get(key(request)));
-  app.post(prefix+'/cube-races/:id/start',(request,reply)=>{const body=z.strictObject({apiConsent:z.boolean().optional()}).parse(request.body??{});return reply.code(202).send(cubeRaces.start(key(request),body.apiConsent))});
+  app.post(prefix+'/cube-races/:id/check-limits',request=>cubeRaces.refreshLimits(key(request)));
+  app.post(prefix+'/cube-races/:id/start',async(request,reply)=>{const body=z.strictObject({apiConsent:z.boolean().optional()}).parse(request.body??{});await cubeRaces.refreshLimits(key(request));return reply.code(202).send(cubeRaces.start(key(request),body.apiConsent))});
   app.post(prefix+'/cube-races/:id/stop',request=>cubeRaces.stop(key(request)));
   const manualMatch = (request: { params: unknown }) => {
     const id = key(request);

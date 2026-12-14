@@ -310,6 +310,28 @@ export class ArenaDesktop {
     if (!status.authenticated) throw classify('auth');
     return status;
   }
+  // Read local Desktop telemetry only. Upstream records evaluation bucket
+  // headers on HTTP 200; its daily credits meter alone is not sufficient.
+  async recentEvaluation(account:string,signal?:AbortSignal):Promise<number|undefined>{
+    try{
+      const raw=asObject(await this.json('/api/usage',timeout(signal,5000)));
+      if(raw.current_account!==account)return undefined;
+      const live=asObject(asObject(raw.live)[account]);
+      const bucket=asObject(asObject(asObject(raw.buckets)[account]).evaluation);
+      if(live.bucket!=='evaluation'||live.ts!==bucket.ts||live.remaining!==bucket.remaining)return undefined;
+      if(live.modality!==undefined&&!['chat','text'].includes(String(live.modality).toLowerCase()))return undefined;
+      if(typeof bucket.ts!=='number'||!Number.isFinite(bucket.ts)||typeof bucket.remaining!=='number'||!Number.isInteger(bucket.remaining)||bucket.remaining<=0)return undefined;
+      const observed=Math.floor(bucket.ts*1000),now=Date.now();
+      if(observed<=0||observed>now+1000||typeof bucket.reset!=='number'||!Number.isFinite(bucket.reset)||bucket.reset*1000<=now)return undefined;
+      // Reject a newer or simultaneous 429 for this account. No email or
+      // raw telemetry is returned, persisted, or sent to the browser.
+      if(Array.isArray(raw.events)&&raw.events.some(value=>{
+        const e=asObject(value);
+        return (e.account===account||typeof live.email==='string'&&live.email.length>0&&e.account===live.email)&&typeof e.ts==='number'&&e.ts*1000+999>=observed;
+      }))return undefined;
+      return observed;
+    }catch(e){signal?.throwIfAborted();void e;return undefined}
+  }
   async catalogue(signal?: AbortSignal, force = false) {
     const data = await this.json('/api/models?mode=direct&modality=text' + (force ? '&force=1' : ''), timeout(signal, 45_000));
     const list = z.array(desktopModelSchema).max(512).safeParse(data);

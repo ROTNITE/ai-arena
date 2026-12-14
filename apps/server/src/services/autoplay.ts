@@ -54,7 +54,7 @@ export class Autoplay {
   private revision = 0;
   private readonly listeners = new Set<(state: DesktopRun | null) => void>();
   constructor(private readonly arena: Arena, private readonly desktop: Client | undefined,
-    private readonly onSubmit: (decisionId: string) => void = () => {}, private readonly saveTrace: (trace:DesktopTrace)=>void=()=>{}, private readonly apis=new ChatApis()) {}
+    private readonly onSubmit: (decisionId: string) => void = () => {}, private readonly saveTrace: (trace:DesktopTrace)=>void=()=>{}, private readonly apis=new ChatApis(),private readonly onDesktopSuccess:(account:string|null|undefined,sentAt:number)=>void=()=>{}) {}
   get enabled() { return this.desktopEnabled||this.apis.configured().length>0||this.arena.participants().some(p=>p.active&&p.engineId); }
   get desktopEnabled() { return Boolean(this.desktop); }
   apiProviders() {return this.apis.configured();}
@@ -338,7 +338,7 @@ export class Autoplay {
         }
         let short=eligible && !!decision.packet.continuation && !decision.correction && sameReceipt(before,expected);
         let retryGeneration=false, retryContext=false;
-        let raw:string, sentKind:PacketKind, sentHash='';
+        let raw:string, sentKind:PacketKind, sentHash='',sentAt=0;
         let receipt:ChatReceipt|null|undefined;
         for(;;) {
           requestNo++;
@@ -365,7 +365,7 @@ export class Autoplay {
             raw=await desktop.play({
               chatId,modelId,prompt,signal,...(clock?{preparePrompt:refreshPrompt}:{}),
               onTrace: (event:TraceInput)=>{
-                if(event.kind==='chat_dispatch') job.chatId=chatId;
+                if(event.kind==='chat_dispatch'){job.chatId=chatId;sentAt=Date.now();}
                 if(event.kind==='context_changed') contextRenewed=true;
                 if(event.kind==='desktop_retry') desktopRetried=true;
                 if(event.kind==='stream_done') reportedIndex=event.index;
@@ -420,6 +420,7 @@ export class Autoplay {
         // it was in flight. Check again before handing the output to the judge.
         await guard();
         signal.throwIfAborted();
+        if(sentAt)try{this.onDesktopSuccess(account,sentAt)}catch{/* diagnostics must not invalidate a valid move */}
         trace.add({kind:'judge_start'});
         const outcome=this.arena.submit(decision.id,{clientRequestId:randomUUID(),rawResponse:raw,
           expectedRevision:decision.revision,actor:decision.actor,matchId:key},{modelId,chatId,sentKind,sentHash,onTiming:trace.add});
