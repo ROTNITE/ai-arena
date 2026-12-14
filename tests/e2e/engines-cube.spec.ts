@@ -41,6 +41,9 @@ test('create a three-model cube race from UI, view real CUBIC mesh, ranks, histo
   await page.getByLabel('Участников одновременно').selectOption('3');
   await expect(page.getByLabel('Сложность кубика').locator('option')).toHaveCount(8);
   await expect(page.getByLabel('Сложность кубика')).toHaveValue('2');
+  await expect(page.getByLabel('Параллельных запросов')).toHaveValue('2');
+  await expect(page.getByLabel('Интервал отправки Desktop')).toHaveValue('3000');
+  await page.getByLabel('Интервал отправки Desktop').selectOption('500');
   await page.getByLabel('Дисциплина',{exact:true}).selectOption('fewest');
   await expect(page.getByLabel('Формат',{exact:true})).toBeDisabled();
   await page.getByLabel('Дисциплина',{exact:true}).selectOption('step');

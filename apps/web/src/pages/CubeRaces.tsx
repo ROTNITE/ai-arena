@@ -5,7 +5,7 @@ import {Head,ErrorNotice,Loading} from '../ui.js';
 import {DesktopCatalogue,useDesktop} from '../desktop.js';
 import type {Participant} from '../../../../packages/shared/src/index.js';
 import {apiProfile,fixedEffort} from '../../../../packages/shared/src/chat-profiles.js';
-import {formatEffort} from '../../../../packages/shared/src/effort.js';
+import {formatEffort,effortLabels} from '../../../../packages/shared/src/effort.js';
 import {cubeFromBoard,cubeFacelets,cubeDifficulties,cubeModes,cubeBatchLimit,maxCubeParticipants,type CubeSettings,type CubeRace,type CubeStanding,type CubeLane,type CubeRound,type CubeEntrant} from '../../../../packages/core/src/cube-race.js';
 import {PALETTES,type Face} from '../../../../packages/core/src/cubic-engine.js';
 import {CubeCanvas} from '../games/CubeCanvas.js';
@@ -14,8 +14,8 @@ import {BoardFocus} from '../games/BoardFocus.js';
 type RaceView=CubeRace&{standings:CubeStanding[]};
 type RaceSummary=Pick<CubeRace,'id'|'title'|'status'|'format'|'createdAt'>&{entrantCount:number;roundCount:number};
 const labels:Record<string,string>={draft:'Черновик',preparing:'Подготовка',running:'Гонка',completed:'Завершено',cancelled:'Отменено',interrupted:'Прервано',waiting:'Ожидание',solving:'Решает',solved:'Собран',dnf:'DNF',error:'Ошибка транспорта'};
-const phases:Record<string,string>={queued:'Очередь отправки',connecting:'Проверка подключения',dispatching:'Отправка запроса',waiting:'Ожидание Arena Desktop / API',reasoning:'Рассуждает',answering:'Генерирует ходы',checking:'Проверка судьёй',cooldown:'Пауза по лимиту',stopping:'Останавливаем запрос',done:'Завершил'};
-const issueLabels:Record<string,string>={DESKTOP_RATE_LIMIT:'Лимит Arena Desktop',RATE_LIMIT:'Лимит API',TIME_LIMIT:'Истекло время сборки',REQUEST_TIMEOUT:'Дедлайн запроса',REQUEST_TIMEOUT_LIMIT:'Три запроса подряд без ответа',INVALID_REPLY:'Неверный формат или ход',STOP_UNCONFIRMED:'Остановка не подтверждена',CUBE_CONNECT_TIMEOUT:'Нет подключения',MOVE_OR_REQUEST_LIMIT:'Исчерпан бюджет ходов или запросов'};
+const phases:Record<string,string>={queued:'Очередь отправки',connecting:'Проверка подключения',dispatching:'Отправка запроса',waiting:'Ожидание Arena Desktop / API',provider_wait:'Очередь / повтор внутри Desktop',reasoning:'Рассуждает',answering:'Генерирует ходы',checking:'Проверка судьёй',cooldown:'Пауза по лимиту',stopping:'Останавливаем запрос',done:'Завершил'};
+const issueLabels:Record<string,string>={DESKTOP_RATE_LIMIT:'Лимит Arena Desktop',RATE_LIMIT:'Лимит API',TIME_LIMIT:'Истекло время сборки',REQUEST_TIMEOUT:'Дедлайн запроса',REQUEST_TIMEOUT_LIMIT:'Три запроса подряд без ответа',INVALID_REPLY:'Неверный формат или ход',STOP_UNCONFIRMED:'Остановка не подтверждена',CUBE_CONNECT_TIMEOUT:'Нет подключения',DESKTOP_PACING_TIMEOUT:'Desktop не закончил свою очередь или повтор',DESKTOP_BUSY:'Чат ещё занят',DESKTOP_CONTEXT:'Обновлён контекст чата',MOVE_OR_REQUEST_LIMIT:'Исчерпан бюджет ходов или запросов'};
 const scopeLabels:Record<string,string>={daily:'дневной',model:'модели',modality:'текстовых запросов',account:'аккаунта',unknown:'область неизвестна'};
 const active=(race?:Pick<CubeRace,'status'>)=>race?.status==='preparing'||race?.status==='running';
 const seconds=(ms:number|null|undefined)=>ms===null||ms===undefined?'—':(ms/1000).toFixed(2)+' с';
@@ -23,8 +23,9 @@ const seconds=(ms:number|null|undefined)=>ms===null||ms===undefined?'—':(ms/10
 export function CubeRacesPage(){
  const people=useData<Participant[]>('/participants'),history=useData<RaceSummary[]>('/cube-races');
  const [count,setCount]=useState(4),[ids,setIds]=useState<string[]>([]),[format,setFormat]=useState<'ao5'|'single'>('single');
- const [settings,setSettings]=useState<CubeSettings>({difficulty:2,mode:'step',requestSeconds:25,parallel:4,pacingMs:1000});
+ const [settings,setSettings]=useState<CubeSettings>({difficulty:2,mode:'step',requestSeconds:25,parallel:2,pacingMs:3000});
  const [title,setTitle]=useState('Cube Open'),[limit,setLimit]=useState(120),[seed,setSeed]=useState(''),[query,setQuery]=useState('');
+ const [effortFilter,setEffortFilter]=useState('all');
  const [error,setError]=useState(''),[busy,setBusy]=useState(false),navigate=useNavigate();
  const {desktopEnabled,apiProviders}=useDesktop();
  const available=(people.data??[]).filter(p=>p.active&&!p.demo&&!p.engineId&&p.participantType==='fixed_model'&&(!!p.desktopModelId||!!apiProfile(p)));
@@ -47,18 +48,19 @@ export function CubeRacesPage(){
    <label>Активное время сборки, с<input required type="number" min={15} max={600} step={1} value={limit} onChange={e=>setLimit(Number(e.target.value))}/></label>
    <label>Дедлайн одного запроса<select aria-label="Дедлайн одного запроса" value={settings.requestSeconds} onChange={e=>setSettings(old=>({...old,requestSeconds:Number(e.target.value)}))}>{[5,10,15,25,40,60,90,120].map(n=><option key={n} value={n}>{n} с</option>)}</select></label>
    <label>Параллельных запросов<select aria-label="Параллельных запросов" value={Math.min(count,settings.parallel)} onChange={e=>setSettings(old=>({...old,parallel:Number(e.target.value)}))}>{Array.from({length:count},(_,i)=>i+1).map(n=><option key={n} value={n}>{n}</option>)}</select></label>
-   <label>Интервал отправки Desktop<select aria-label="Интервал отправки Desktop" value={settings.pacingMs} onChange={e=>setSettings(old=>({...old,pacingMs:Number(e.target.value)}))}>{[500,1000,1500,2000,3000,5000].map(n=><option key={n} value={n}>{n/1000} с</option>)}</select></label>
+   <label>Интервал отправки Desktop<select aria-label="Интервал отправки Desktop" value={settings.pacingMs} onChange={e=>setSettings(old=>({...old,pacingMs:Number(e.target.value)}))}>{[500,1000,1500,2000,3000,5000,6000].map(n=><option key={n} value={n}>{n/1000} с</option>)}</select></label>
    <label>Seed (необязательно)<input value={seed} maxLength={128} onChange={e=>setSeed(e.target.value)} placeholder="Случайный, если пусто"/></label>
+   <label>Режим рассуждения (фильтр)<select aria-label="Режим рассуждения" value={effortFilter} onChange={e=>setEffortFilter(e.target.value)}><option value="all">Все режимы</option><option value="fast">Быстрые · Instant / Low</option>{Object.entries(effortLabels).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
    <label>Поиск моделей<input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Имя или ID"/></label>
   </div>
   <h3>Состав · {selection.length}/{count}</h3>
-  <div className="cube-roster">{available.filter(p=>ids.includes(p.id)||[p.displayName,p.model,p.desktopModelId,p.chatProfileId].join(' ').toLowerCase().includes(query.toLowerCase())).map(p=>{
+  <div className="cube-roster">{available.filter(p=>ids.includes(p.id)||((effortFilter==='all'||(effortFilter==='fast'?['instant','low'].includes(fixedEffort(p)?.level??''):fixedEffort(p)?.level===effortFilter))&&[p.displayName,p.model,p.desktopModelId,p.chatProfileId].join(' ').toLowerCase().includes(query.toLowerCase()))).map(p=>{
    const checked=selection.includes(p.id),profile=apiProfile(p),effort=fixedEffort(p);
    const ready=p.desktopModelId?desktopEnabled:!!profile&&apiProviders.includes(profile.provider);
    return <label key={p.id} className={'cube-roster-item'+(checked?' chosen':'')}><input type="checkbox" checked={checked} disabled={!checked&&selection.length>=count} onChange={e=>setIds(old=>e.target.checked?[...old,p.id]:old.filter(id=>id!==p.id))}/><span><strong>{p.displayName}{effort?' · '+formatEffort(effort):''}</strong><small>{p.desktopModelId?'Arena Desktop':'API'}{!ready?' · подключение не настроено':''}</small></span></label>
   })}</div>
   {!available.length&&<p>Импортируйте модели Arena Desktop или API в разделе <Link to="/participants">Участники</Link>. Ручной ввод и локальные движки не допускаются.</p>}
-  <small>{cubeDifficulties[settings.difficulty-1].turns} поворотов по общему сиду · до {cubeBatchLimit(settings.mode)} ходов за ответ. Дедлайн останавливает зависший запрос; после подтверждённой остановки возможен короткий повтор. Локальная очередь и ожидание снятия лимита не расходуют активное время, а ожидание самого ответа расходует. Настройки Effort моделей не меняются автоматически.</small>
+  <small>{cubeDifficulties[settings.difficulty-1].turns} поворотов по общему сиду · до {cubeBatchLimit(settings.mode)} ходов за ответ. Дедлайн останавливает зависший запрос; после подтверждённой остановки возможен короткий повтор. Локальная очередь и ожидание снятия лимита не расходуют активное время, а ожидание самого ответа расходует. Для Arena Desktop рекомендуем 2 параллельных запроса и интервал 3 с (обычный встроенный pacing). Для быстрых ходов выбирайте Instant / Low, если такие варианты доступны; настройки Effort моделей не меняются автоматически.</small>
   <small>{settings.mode==='fewest'?'Побеждает минимальное число действительно применённых ходов; при равенстве место общее.':format==='ao5'?'Ao5: отбросить лучший и худший результат; два DNF дают DNF в среднем.':'Single: выигрывает минимальное проверенное активное время.'} Цифровой формат, не официальный WCA. Число поворотов перемешивания не равно гарантированной минимальной длине решения.</small>
   <button className="button primary" disabled={!canCreate}>{busy?'Создание…':'Создать гонку'}</button>
  </form>
@@ -83,7 +85,7 @@ function LaneCard({lane,entrant,round,now,limit}:{lane:CubeLane;entrant:CubeEntr
   <div className="cube-lane-heading"><div><strong style={{color:entrant.color||undefined}}>{entrant.displayName}</strong><small>{status}{retry?' · '+retry+' с':''}{lane.errorCode?' · '+(issueLabels[lane.errorCode]??lane.errorCode):''}</small></div><strong className="cube-clock">{lane.status==='dnf'?'DNF':seconds(elapsed)}</strong></div>
   <BoardFocus><div className="cube-render"><CubeCanvas initial={round.initial} moves={shown} label={'3D кубик '+entrant.displayName}/><CubeNet lane={lane} initial={round.initial} at={at}/></div></BoardFocus>
   <div className="cube-lane-stats"><span>{lane.progress}/54 наклеек по центрам</span><span>{lane.moves.length} ходов · {lane.requests} запросов</span></div>
-  {(lane.rateRetries||lane.timeouts||lane.invalidReplies||lane.lastIssue)?<small className="cube-lane-diagnostic">Лимиты: {lane.rateRetries??0}{lane.rateScope?' ('+(scopeLabels[lane.rateScope]??lane.rateScope)+')':''} · таймауты: {lane.timeouts??0} · ошибки: {lane.invalidReplies}{lane.lastIssue?' · '+(issueLabels[lane.lastIssue]??lane.lastIssue):''}{lane.status==='error'&&lane.rateUntil&&lane.rateUntil>now?' · не ранее '+new Date(lane.rateUntil).toLocaleTimeString():''}</small>:null}
+  {(lane.rateRetries||lane.rateScope||lane.timeouts||lane.invalidReplies||lane.lastIssue)?<small className="cube-lane-diagnostic">Лимиты: {lane.rateRetries??0}{lane.rateScope?' ('+(scopeLabels[lane.rateScope]??lane.rateScope)+')':''} · таймауты: {lane.timeouts??0} · ошибки: {lane.invalidReplies}{lane.lastIssue?' · '+(issueLabels[lane.lastIssue]??lane.lastIssue):''}{lane.status==='error'&&lane.rateUntil&&lane.rateUntil>now?' · не ранее '+new Date(lane.rateUntil).toLocaleTimeString():''}</small>:null}
   <progress max={54} value={lane.progress} aria-label="Наклейки совпадают с центрами"/>
   {!live&&lane.moves.length>0&&<label>Повтор ходов: {at??lane.moves.length}/{lane.moves.length}<input aria-label={'Повтор '+entrant.displayName} type="range" min={0} max={lane.moves.length} value={at??lane.moves.length} onChange={e=>setAt(Number(e.target.value))}/><button type="button" className="button secondary" onClick={()=>setAt(null)}>К итоговой позиции</button></label>}
  </article>

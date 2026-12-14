@@ -112,7 +112,7 @@ export class CubeRaces{
   const {race,controller}=job,cube=cubeFromBoard(round.initial),settings=race.settings;
   const rateKey=entrant.modelId??entrant.id;
   const modern=!!settings,desktop=!!entrant.modelId;
-  let chatId=randomUUID(),charged=0,invalid=false,consecutiveTimeouts=0,feedback:string|undefined;
+  let chatId=randomUUID(),charged=0,invalid=false,consecutiveTimeouts=0,transportRetries=0,feedback:string|undefined;
   const history:{prompt:string;answer:string}[]=[];
   const seen=new Set([JSON.stringify(cube.net())]);
   const remaining=()=>Math.max(0,limit-(modern?charged:performance.now()-start));
@@ -132,7 +132,7 @@ export class CubeRaces{
     if(available<=0){release();dnf('TIME_LIMIT');return}
     const started=performance.now(),requestMs=Math.max(1,Math.floor(Math.min(available,settings?settings.requestSeconds*1000:available)));
     const requestDeadline=AbortSignal.timeout(requestMs),turnSignal=AbortSignal.any([signal,requestDeadline]);
-    let dispatched=false,httpStatus:number|undefined,terminal=false,reply:string|undefined,error:unknown,elapsed=0;
+    let dispatched=false,httpStatus:number|undefined,terminal=false,providerWaiting=false,providerRateRetry=false,reply:string|undefined,error:unknown,elapsed=0;
     const id=randomUUID(),short=consecutiveTimeouts>0,maxMoves=Math.min(cubeMaxMoves-lane.moves.length,settings?cubeBatchLimit(settings.mode):80,short&&modern?3:80);
     let prompt='';
     const buildPrompt=()=>{
@@ -143,9 +143,13 @@ export class CubeRaces{
     const trace=(event:TraceInput)=>{
      if(event.kind==='chat_dispatch'){dispatched=true;lane.requests++;phase('dispatching');this.save(race)}
      else if(event.kind==='http_headers'){httpStatus=event.status;phase('waiting')}
-     else if(event.kind==='desktop_meta'||event.kind==='pacing'||event.kind==='resume_wait')phase('waiting');
-     else if(event.kind==='first_reasoning')phase('reasoning');
-     else if(event.kind==='first_text')phase('answering');
+     else if(event.kind==='desktop_meta')phase('waiting');
+     else if(event.kind==='pacing'||event.kind==='resume_wait'||event.kind==='desktop_retry'&&event.code==='rate_limit'){
+      providerWaiting=true;providerRateRetry||=event.kind==='desktop_retry'&&event.code==='rate_limit';phase('provider_wait');
+     }
+     else if(event.kind==='desktop_retry'&&event.code==='account_switch'){race.errorCode='DESKTOP_ACCOUNT_CHANGED';controller.abort();}
+     else if(event.kind==='first_reasoning'){providerWaiting=false;phase('reasoning');}
+     else if(event.kind==='first_text'){providerWaiting=false;phase('answering');}
      else if(event.kind==='stream_done'){terminal=true;phase('checking')}
      else if(event.kind==='stream_error'&&event.code==='rate_limit')terminal=true;
     };
@@ -192,6 +196,13 @@ export class CubeRaces{
       }
       fail('DESKTOP_RATE_LIMIT');return;
      }
+     if(modern&&requestDeadline.aborted&&desktop&&(providerWaiting||providerRateRetry)){
+      // The client has its own pacer/auto-retries. A local timeout while it
+      // is queued or retrying a 429 is not a failed chess-like decision.
+      // Do not start another request for this lane on top of that retry.
+      lane.lastIssue='DESKTOP_PACING_TIMEOUT';lane.rateUntil=pacing.defer(rateKey,'unknown',15000);
+      fail('DESKTOP_PACING_TIMEOUT');return;
+     }
      if(deadline.aborted||remaining()<=0){dnf('TIME_LIMIT');return}
      if(requestDeadline.aborted){
       if(!dispatched){fail('CUBE_CONNECT_TIMEOUT');return}
@@ -199,6 +210,12 @@ export class CubeRaces{
       if(!modern||consecutiveTimeouts>=3){dnf('REQUEST_TIMEOUT_LIMIT');return}
       // Stop was confirmed above. Recover the same state, not a fallback move.
       chatId=randomUUID();history.length=0;feedback='Last request timed out. Return 1–3 moves immediately, not a full analysis.';this.save(race);continue;
+     }
+     if(modern&&desktop&&(errorCode==='DESKTOP_BUSY'||errorCode==='DESKTOP_CONTEXT')&&transportRetries<1&&lane.requests<cubeMaxRequests){
+      transportRetries++;lane.lastIssue=errorCode;
+      if(errorCode==='DESKTOP_CONTEXT'){chatId=randomUUID();history.length=0;}
+      feedback='Use only the current authoritative position. Return a short batch.';
+      phase('cooldown',pacing.defer(rateKey,'model',2000));this.save(race);continue;
      }
      if(errorCode==='DESKTOP_ACCOUNT_CHANGED'||errorCode==='DESKTOP_AUTH'||errorCode==='DESKTOP_MEMORY'||errorCode==='DESKTOP_CHALLENGE'){
       fail(errorCode);race.errorCode=errorCode;controller.abort();return;

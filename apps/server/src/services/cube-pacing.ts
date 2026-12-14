@@ -25,6 +25,12 @@ export class CubePacing{
  }
  blocked(id:string,desktop:boolean){return desktop&&(this.blockedGlobal||this.blockedModels.has(id)||(this.cooldown(id)?.until??0)>Date.now()+30000)}
  private readyAt(id:string,desktop:boolean){return desktop?Math.max(this.cooldowns.nextDesktop,this.cooldown(id)?.until??0):0}
+ defer(id:string,scope:CubeRateScope,ms:number){
+  const until=Date.now()+ms;
+  if(scope==='model'){if((this.cooldowns.models.get(id)?.until??0)<until)this.cooldowns.models.set(id,{until,scope});}
+  else if((this.cooldowns.global?.until??0)<until)this.cooldowns.global={until,scope};
+  return Math.max(until,this.cooldown(id)?.until??0);
+ }
  rate(id:string,rate:CubeRate,retries:number){
   const global=rate.scope!=='model',now=Date.now();
   // Never shorten Retry-After. For an unknown daily reset do not probe again

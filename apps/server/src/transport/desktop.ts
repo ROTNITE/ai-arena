@@ -76,7 +76,8 @@ function rateNotice(details:Record<string,unknown>={}) {
     :/that model is rate-limited/i.test(message)?'model'
     :/the (?:text|image|video|code|web search) rate limit/i.test(message)?'modality'
     :/rate-limiting this account/i.test(message)?'account':'unknown';
-  const wait=typeof details.wait==='number'&&Number.isFinite(details.wait)?Math.ceil(details.wait):0;
+  const rawWait=details.wait??details.retry_after??details.retryAfterSeconds;
+  const wait=(typeof rawWait==='number'||typeof rawWait==='string'&&/^\d+(?:\.\d+)?$/.test(rawWait))&&Number.isFinite(Number(rawWait))?Math.ceil(Number(rawWait)):0;
   return {rateScope,retryAfterSeconds:wait>0?Math.min(wait,86400):undefined} as const;
 }
 function classify(code: unknown, status?: number, details?:Record<string,unknown>) {
@@ -166,7 +167,9 @@ export async function desktopReply(response: Response, request: Pick<MoveRequest
     } else if (raw.type === 'ping') {
       counts.heartbeat++;
     } else if (raw.type === 'auto_retry') {
-      trace({kind:'desktop_retry',attempt:numberField(raw.attempt),index:numberField(raw.max)});
+      trace({kind:'desktop_retry',attempt:numberField(raw.attempt),index:numberField(raw.max),code:typeof raw.code==='string'&&(errorCodes.has(raw.code)||raw.code==='account_switch')?raw.code:undefined});
+    } else if(raw.type==='account_switched') {
+      trace({kind:'desktop_retry',code:'account_switch'});
     } else if (raw.type === 'notice' && typeof raw.text==='string') {
       const message=raw.text.slice(0,500).toLowerCase();
       const note:TraceNote = message.includes('pacing requests') ? 'desktop_notice' :
@@ -277,7 +280,7 @@ export class ArenaDesktop {
         const header=response.headers.get('retry-after');
         if(header){
           const seconds=/^\d+$/.test(header)?Number(header):Math.ceil((Date.parse(header)-Date.now())/1000);
-          if(Number.isFinite(seconds)&&seconds>=0)error.wait=Math.max(typeof error.wait==='number'&&Number.isFinite(error.wait)?error.wait:0,seconds);
+          if(Number.isFinite(seconds)&&seconds>=0)error.wait=Math.max(rateNotice(error).retryAfterSeconds??0,seconds);
         }
       }
       throw classify(error.code, response.status,error);

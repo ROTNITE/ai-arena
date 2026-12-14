@@ -57,7 +57,9 @@ A fresh server-side database migration v7 adds a dedicated cube-race table; norm
 ## Cube Arena v2: fast response and pacing
 
 New UI defaults: 4-turn scramble (level 2), Step-by-step, Single, 120 s active budget,
-25 s per request, up to four simultaneous requests, 1 s between Desktop dispatches.
+25 s per request, up to two simultaneous requests, 3 s between Desktop dispatches.
+These defaults match the upstream Desktop gentle pacer (two text sends in flight, 3 s token refill).
+The actual client version and provider may differ; do not disable their limits or use account failover.
 Legacy saved races and callers without settings retain v1 scramble and common-clock semantics.
 Eight scramble lengths: 2, 4, 6, 8, 12, 16, 22, 30 turns. Length is not a proven optimal distance.
 Speedsolve accepts 1–30 turns per response; Step-by-step 1–5; Fewest Moves 1–80 and Single only.
@@ -79,4 +81,5 @@ Cooldowns are retained between races in the running server (a restart does not r
 dispatch globally. Other in-flight lanes may finish. A persistent transport error excludes that lane
 from subsequent attempts; the race retains all available results and does not award final ranks.
 The scheduler cannot remove provider-side quotas, internal queues or verify real-world reasoning speed.
+If Desktop reports its own pacing or automatic 429 retry and the request deadline expires, classify it as a transport issue, not model DNF, and do not stack another automatic send on top of it. Desktop busy/context recovery is limited to one attempt.
 No provider credentials, hidden reasoning text, or response content are written to lane diagnostics.

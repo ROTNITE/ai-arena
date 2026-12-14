@@ -13,8 +13,8 @@ export const cubeSettingsSchema=z.strictObject({
  difficulty:z.number().int().min(1).max(8).default(2),
  mode:z.enum(['speedsolve','step','fewest']).default('step'),
  requestSeconds:z.number().int().min(5).max(120).default(25),
- parallel:z.number().int().min(1).max(8).default(4),
- pacingMs:z.number().int().min(500).max(5000).default(1000),
+ parallel:z.number().int().min(1).max(8).default(2),
+ pacingMs:z.number().int().min(500).max(6000).default(3000),
 });
 export type CubeSettings=z.infer<typeof cubeSettingsSchema>;
 export const cubeBatchLimit=(mode:CubeSettings['mode'])=>mode==='step'?5:mode==='fewest'?80:30;
@@ -96,7 +96,7 @@ export function parseFastCubeReply(raw:string,id:string,maxMoves:number):string[
  const parsed=z.array(cubeMoveSchema).min(1).max(Math.min(80,maxMoves)).safeParse(moves);
  return parsed.success?parsed.data:null;
 }
-export type CubeLanePhase='queued'|'connecting'|'dispatching'|'waiting'|'reasoning'|'answering'|'checking'|'cooldown'|'stopping'|'done';
+export type CubeLanePhase='queued'|'connecting'|'dispatching'|'waiting'|'provider_wait'|'reasoning'|'answering'|'checking'|'cooldown'|'stopping'|'done';
 export type CubeLaneStatus='waiting'|'solving'|'solved'|'dnf'|'error'|'cancelled';
 export type CubeLane={participantId:string;status:CubeLaneStatus;board:Cubie[];progress:number;moves:string[];requests:number;invalidReplies:number;timeMs?:number;errorCode?:string;phase?:CubeLanePhase;activeMs?:number;activeSince?:number;timeouts?:number;rateRetries?:number;retryAt?:number;rateUntil?:number;rateScope?:string;lastIssue?:string};
 export type CubeRound={index:number;initial:Cubie[];startedAt?:number;finishedAt?:number;lanes:CubeLane[]};

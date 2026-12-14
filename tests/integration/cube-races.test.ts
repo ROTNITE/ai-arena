@@ -222,3 +222,40 @@ test('parallel cap preserves concurrent progress but does not charge the local q
   expect(round.finishedAt!-round.startedAt!).toBeGreaterThan(2400);
  }finally{await ctx.app.close();await mock.close()}
 },15000);
+
+test('Desktop internal pacing timeout is not treated as model DNF and never stacks a fresh request',async()=>{
+ const seed='desktop-pacing',moves=fastSolution(seed);let slow:string|undefined;
+ const mock=await fakeDesktop((res,send)=>{
+  slow??=send.model_id;
+  if(send.model_id===slow){
+   event(res,{type:'notice',text:"Pacing requests to stay under Arena's rate limits — sending in a few seconds."});
+   event(res,{type:'auto_retry',attempt:1,max:2,code:'rate_limit'});return;
+  }
+  done(res,send,fastReply(send,moves));
+ });
+ const ctx=createServer({store:openStore(':memory:'),desktop:new ArenaDesktop(mock.port)});
+ try{
+  const p=await ctx.autoplay.sync(),race=ctx.cubeRaces.create({title:'Pacing',participantIds:p.ids.slice(0,2),format:'single',limitSeconds:15,seed,settings:{...fastSettings,requestSeconds:5}});
+  ctx.cubeRaces.start(race.id);
+  await expect.poll(()=>ctx.cubeRaces.get(race.id).rounds[0]?.lanes.some(l=>l.phase==='provider_wait'),{timeout:3500}).toBe(true);
+  await expect.poll(()=>ctx.cubeRaces.get(race.id).status,{timeout:12000}).toBe('interrupted');
+  const result=ctx.cubeRaces.get(race.id);
+  expect(result.rounds[0].lanes.find(l=>l.status==='error')).toMatchObject({errorCode:'DESKTOP_PACING_TIMEOUT',requests:1,invalidReplies:0});
+  expect(result.rounds[0].lanes.filter(l=>l.status==='solved')).toHaveLength(1);
+  expect(mock.turns.filter(t=>t.model_id===slow)).toHaveLength(1);expect(mock.stops).toHaveLength(1);
+  expect(result.standings.every(s=>s.rank===null)).toBe(true);
+ }finally{await ctx.app.close();await mock.close()}
+},16000);
+test('HTTP 429 Retry-After is preserved even if the body has a shorter wait',async()=>{
+ const mock=await fakeDesktop();
+ const request:typeof fetch=async(input,init)=>{
+  if(typeof input==='string'&&input.endsWith('/api/chat')){
+   return new Response(JSON.stringify({code:'rate_limit',message:'That model is rate-limited',wait:1}),{status:429,headers:{'content-type':'application/json','retry-after':'120'}});
+  }
+  return fetch(input,init);
+ };
+ try{
+  const desktop=new ArenaDesktop(mock.port,request);
+  await expect(desktop.play({chatId:'http-rate-test',modelId:'fixture',prompt:'test',signal:new AbortController().signal,onChallenge:()=>{}})).rejects.toMatchObject({code:'DESKTOP_RATE_LIMIT',rate:{rateScope:'model',retryAfterSeconds:120}});
+ }finally{await mock.close()}
+});
