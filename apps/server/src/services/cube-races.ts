@@ -118,7 +118,7 @@ export class CubeRaces{
      if(receivedAccount.current_account_id!==account)throw new ArenaError(409,'DESKTOP_ACCOUNT_CHANGED','Аккаунт изменился во время гонки.');
      chatId=undefined;
     }else{
-     reply=await this.apis.play(apiFor(entrant)!,prompt,[],signal,()=>{});
+     reply=await this.apis.play(apiFor(entrant)!,prompt,[],signal,()=>{},limit+1000);
     }
     const received=time();signal.throwIfAborted();
     if(received>=limit){lane.status='dnf';lane.errorCode='TIME_LIMIT';return}

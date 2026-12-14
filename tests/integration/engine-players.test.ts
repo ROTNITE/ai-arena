@@ -5,6 +5,8 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createServer} from '../../apps/server/src/api.js';
 import {openStore} from '../../apps/server/src/db/store.js';
+import {ArenaDesktop} from '../../apps/server/src/transport/desktop.js';
+import {fakeDesktop,done,decisionId} from '../fixtures/arena-desktop-mock.js';
 import {Stockfish} from '../../apps/server/src/analysis/stockfish.js';
 import {games} from '../../packages/core/src/registry.js';
 import {engineProfiles} from '../../packages/shared/src/engine-profiles.js';
@@ -67,3 +69,33 @@ test.skipIf(process.env.AI_ARENA_TEST_STOCKFISH!=='1')('real Stockfish UCI produ
   expect(moves).toContain(await new Stockfish().choose(chessInput,p.skill,p.ms,new AbortController().signal));
  }
 },30000);
+
+test('local Russian draughts engine plays against an automatic Desktop model using the same referee',async()=>{
+ let turn=0;
+ const mock=await fakeDesktop((res,send)=>{
+  const first=turn++===0;
+  const response=first&&/^TURN: 1$/m.test(send.message)?{type:'move',path:['a3','b4']}:{type:'resign'};
+  done(res,send,'DECISION_ID: '+decisionId(send)+'\nACTION: '+JSON.stringify(response));
+ });
+ const ctx=createServer({store:openStore(':memory:'),desktop:new ArenaDesktop(mock.port)});
+ try{
+  const model=(await ctx.autoplay.sync()).ids[0],engine=ctx.arena.importEngines([dprofiles[2].id]).ids[0];
+  const match=ctx.arena.createCustomMatch({title:'Engine vs Desktop',game:'draughts',entrants:[engine,model]});
+  ctx.autoplay.start(match.id);
+  await expect.poll(()=>ctx.autoplay.status(match.id)?.phase,{timeout:10000}).toBe('completed');
+  const result=ctx.arena.match(match.id);
+  expect(result.session?.revision??0).toBeGreaterThanOrEqual(2);
+  expect(mock.turns.length).toBeGreaterThanOrEqual(1);
+  expect(ctx.arena.rankings('draughts')).toHaveLength(0);
+ }finally{await ctx.app.close();await mock.close()}
+});
+test.skipIf(process.env.AI_ARENA_TEST_STOCKFISH!=='1')('real Stockfish is an automatic human chess opponent through the authoritative server',async()=>{
+ const ctx=createServer({store:openStore(':memory:')});
+ try{
+  const id=ctx.arena.importEngines([engineProfiles[7].id]).ids[0],match=ctx.arena.createHumanMatch({game:'chess',opponentId:id,side:1,bestOf:1});
+  ctx.autoplay.start(match.id);
+  await expect.poll(()=>ctx.arena.match(match.id).session?.revision,{timeout:12000}).toBe(1);
+  expect(ctx.arena.match(match.id).humanPlay?.legal?.choices?.length??0).toBeGreaterThan(0);
+  expect(ctx.arena.match(match.id).participants.some(p=>p.engineId===engineProfiles[7].id)).toBe(true);
+ }finally{await ctx.app.close()}
+},18000);

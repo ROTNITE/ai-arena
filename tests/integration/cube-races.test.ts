@@ -25,8 +25,8 @@ test('four simultaneous lanes × five rounds, same state, distinct chats, exact 
    pending.splice(0).forEach((p,i)=>setTimeout(()=>done(p.res,p.send,reply(p.send,moves)),i*35));
   }
  });
- const dir=mkdtempSync(join(tmpdir(),'cube-race-')),path=join(dir,'arena.sqlite');
- const ctx=createServer({store:openStore(path),desktop:new ArenaDesktop(mock.port)});
+ const dir=mkdtempSync(join(tmpdir(),'cube-race-')),dbPath=join(dir,'arena.sqlite');
+ const ctx=createServer({store:openStore(dbPath),desktop:new ArenaDesktop(mock.port)});
  let id:string|undefined;
  try{
   const imported=await ctx.autoplay.sync();
@@ -50,7 +50,7 @@ test('four simultaneous lanes × five rounds, same state, distinct chats, exact 
   expect(race.standings.every(s=>s.rank!==null&&s.averageMs!==null&&s.solved===5)).toBe(true);
   expect((await ctx.app.inject('/api/v1/cube-races')).json()[0]).toMatchObject({id,status:'completed',entrantCount:4,roundCount:5});
   await ctx.app.close();
-  const reopened=createServer({store:openStore(path)});
+  const reopened=createServer({store:openStore(dbPath)});
   try{expect(reopened.cubeRaces.get(id)).toEqual(race)}finally{await reopened.app.close()}
  }finally{await ctx.app.close().catch(()=>{});await mock.close();rmSync(dir,{recursive:true,force:true})}
 },25000);
@@ -110,3 +110,17 @@ test('transport errors and restart interrupt a race instead of silently ranking 
   expect(recovered.get(race.id)).toMatchObject({status:'interrupted',errorCode:'SERVER_RESTART'});
  }finally{await ctx.app.close();await mock.close()}
 });
+
+test('shared hard deadline stops unanswered lanes, records DNF and awards no false win',async()=>{
+ const mock=await fakeDesktop(()=>{/* no response before the cutoff */});
+ const ctx=createServer({store:openStore(':memory:'),desktop:new ArenaDesktop(mock.port)});
+ try{
+  const p=await ctx.autoplay.sync(),race=ctx.cubeRaces.create({title:'Deadline',participantIds:p.ids.slice(0,2),format:'single',limitSeconds:15});
+  ctx.cubeRaces.start(race.id);
+  await expect.poll(()=>ctx.cubeRaces.get(race.id).status,{timeout:24000,interval:150}).toBe('completed');
+  const result=ctx.cubeRaces.get(race.id),round=result.rounds[0];
+  expect(round.lanes.every(l=>l.status==='dnf'&&l.errorCode==='TIME_LIMIT'&&l.moves.length===0)).toBe(true);
+  expect(round.finishedAt!-round.startedAt!).toBeGreaterThanOrEqual(14950);expect(mock.stops).toHaveLength(2);
+  expect(result.standings.every(s=>s.rank===null&&s.bestMs===null)).toBe(true);
+ }finally{await ctx.app.close();await mock.close()}
+},30000);
