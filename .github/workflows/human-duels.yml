@@ -24,7 +24,11 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm test
+      - run: sudo apt-get update -qq && sudo apt-get install -y stockfish
       - run: pnpm test:integration
+        env:
+          AI_ARENA_TEST_STOCKFISH: '1'
+          AI_ARENA_STOCKFISH: /usr/games/stockfish
       - run: pnpm build
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm exec playwright test tests/e2e/human.spec.ts tests/e2e/chess-clock.spec.ts
