@@ -2,12 +2,12 @@ import {createHash,randomUUID} from 'node:crypto';
 import {ArenaError,type Arena} from './arena.js';
 import type {Store} from '../db/store.js';
 import type {ArenaDesktop} from '../transport/desktop.js';
-import {CubePacing,cubeRate,createCubeCooldowns,rememberCubeCooldown,cubeRateScope} from './cube-pacing.js';
+import {CubePacing,cubeRate,createCubeCooldowns,rememberCubeCooldown,cubeRateScope,activeCubeCooldown,CubeCooldownError} from './cube-pacing.js';
 import type {TraceInput} from '../../../../packages/shared/src/desktop-trace.js';
 import type {ChatApis} from '../transport/chat-api.js';
 import {apiProfile} from '../../../../packages/shared/src/chat-profiles.js';
 import {modelIdentity} from '../../../../packages/shared/src/model.js';
-import {cubeConfigSchema,cubeRulesVersion,cubeFastRulesVersion,cubeBatchLimit,cubeFastPrompt,parseFastCubeReply,cubeScramble,cubeFromMoves,cubeFromBoard,cubePrompt,parseCubeReply,cubeMaxMoves,cubeMaxRequests,cubeStandings,type CubeRace,type CubeRound,type CubeLane,type CubeEntrant,type CubeLanePhase} from '../../../../packages/core/src/cube-race.js';
+import {cubeConfigSchema,cubeRulesVersion,cubeFastRulesVersion,cubeBatchLimit,cubeFastPrompt,parseFastCubeReply,cubeScramble,cubeFromMoves,cubeFromBoard,cubePrompt,parseCubeReply,cubeMaxMoves,cubeMaxRequests,cubeStandings,type CubeRace,type CubeRound,type CubeLane,type CubeEntrant,type CubeLanePhase,type CubeStartCooldown} from '../../../../packages/core/src/cube-race.js';
 
 type Job={race:CubeRace;controller:AbortController;promise:Promise<void>;release:()=>void;stopRequested:boolean};
 const active=(race:CubeRace)=>race.status==='running'||race.status==='preparing';
@@ -49,7 +49,17 @@ export class CubeRaces{
   return JSON.parse(row.payload) as CubeRace;
  }
  private save(race:CubeRace){this.store.run('INSERT INTO cube_races(id,created_at,status,payload) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,payload=excluded.payload',race.id,race.createdAt,race.status,JSON.stringify(race))}
- private view(race:CubeRace){const copy=structuredClone(race);if(active(copy)||copy.status==='draft')delete copy.seed;return {...copy,standings:cubeStandings(copy)}}
+ private startCooldowns(race:CubeRace):CubeStartCooldown[]{
+  const now=Date.now();
+  return race.entrants.flatMap(e=>{
+   const cooldown=e.modelId?activeCubeCooldown(this.cooldowns,e.modelId,now):undefined;
+   return cooldown?[{participantId:e.id,...cooldown}]:[];
+  });
+ }
+ private view(race:CubeRace){
+  const copy=structuredClone(race);if(active(copy)||copy.status==='draft')delete copy.seed;
+  return {...copy,standings:cubeStandings(copy),...(copy.status==='draft'?{startCooldowns:this.startCooldowns(copy)}:{})};
+ }
  list(){this.ensure();return this.store.all<{payload:string}>('SELECT payload FROM cube_races ORDER BY created_at DESC,id LIMIT 100').map(row=>{
   const r=JSON.parse(row.payload) as CubeRace;
   return {id:r.id,title:r.title,format:r.format,status:r.status,createdAt:r.createdAt,entrantCount:r.entrants.length,roundCount:r.rounds.length};
@@ -70,6 +80,11 @@ export class CubeRaces{
   if(this.job||race.status!=='draft')throw new ArenaError(409,'CUBE_STATE','Можно запустить только одну новую гонку. Повторите эксперимент в новой гонке.');
   if(race.entrants.some(e=>e.modelId)&&!this.desktop)throw new ArenaError(503,'CUBE_DESKTOP','Подключите Arena Desktop.');
   for(const e of race.entrants){if(!e.modelId){const profile=apiFor(e);if(!profile)throw new ArenaError(422,'CUBE_PROFILE','Профиль API больше недоступен.');if(!consent)throw new ArenaError(422,'API_CONSENT','Подтвердите отдельный расход API.');this.apis.verify(profile)}}
+  const cooldowns=this.startCooldowns(race);
+  if(cooldowns.length===race.entrants.length){
+   const until=Math.min(...cooldowns.map(c=>c.until));
+   throw new ArenaError(409,'DESKTOP_COOLDOWN_ACTIVE','Все выбранные модели ограничены сохранённым лимитом Arena Desktop. Запросы не отправлены. Ближайшая разрешённая отправка не ранее '+new Date(until).toISOString()+'. Гонка остаётся черновиком.');
+  }
   const release=this.reserve();
   const job:Job={race,controller:new AbortController(),promise:Promise.resolve(),release,stopRequested:false};
   this.job=job;race.status='preparing';
@@ -205,7 +220,7 @@ export class CubeRaces{
      const rate=cubeRate(error),errorCode=code(error);
      if(rate){
       const retry=pacing.rate(rateKey,rate,(lane.rateRetries??0)+(providerRateRetry?1:0));
-      lane.rateScope=rate.scope;lane.rateUntil=retry.until;lane.lastIssue='DESKTOP_RATE_LIMIT';lane.rateRetries=(lane.rateRetries??0)+1;
+      lane.rateScope=rate.scope;lane.rateUntil=retry.until;lane.rateOrigin='provider';lane.lastIssue='DESKTOP_RATE_LIMIT';lane.rateRetries=(lane.rateRetries??0)+1;
       if(retry.retry&&!deadline.aborted&&remaining()>0&&lane.requests<cubeMaxRequests){
        // The same account/model must wait. No rapid retry and no substitution.
        feedback='Previous request was rate-limited; use the current state and return a short batch.';
@@ -264,7 +279,14 @@ export class CubeRaces{
   }catch(e){
    if(controller.signal.aborted)lane.status='cancelled';
    else if(deadline.aborted||remaining()<=0)dnf('TIME_LIMIT');
-   else {const rate=cubeRate(e);if(rate){lane.rateScope=rate.scope;lane.rateUntil=rate.seconds?Date.now()+rate.seconds*1000:undefined;}fail(code(e));}
+   else {
+    if(e instanceof CubeCooldownError){
+     lane.rateScope=e.cooldown?.scope??'unknown';
+     lane.rateUntil=e.cooldown?.until;
+     lane.rateOrigin='cached';
+    }
+    fail(code(e));
+   }
   }finally{
    if(modern){lane.phase='done';delete lane.activeSince;delete lane.retryAt}
    this.save(race);

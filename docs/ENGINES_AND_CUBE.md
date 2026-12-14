@@ -83,3 +83,6 @@ from subsequent attempts; the race retains all available results and does not aw
 The scheduler cannot remove provider-side quotas, internal queues or verify real-world reasoning speed.
 If Desktop reports its own pacing or automatic 429 retry and the request deadline expires, classify it as a transport issue, not model DNF, and do not stack another automatic send on top of it. Desktop busy/context recovery is limited to one attempt.
 No provider credentials, hidden reasoning text, or response content are written to lane diagnostics.
+
+### Saved cooldown preflight
+If all selected contestants have an active saved Desktop cooldown, the start endpoint returns DESKTOP_COOLDOWN_ACTIVE and the race stays a draft. The draft UI shows the local reset timestamp and countdown; it does not automatically submit a request on expiry. Mixed rosters can still continue with available contestants, but incomplete races have no official ranks. A local admission denial is marked cached and copies the exact stored deadline, not a new rounded Retry-After. A genuine provider reset is not guaranteed merely because the saved deadline has elapsed.

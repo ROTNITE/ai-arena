@@ -98,8 +98,9 @@ export function parseFastCubeReply(raw:string,id:string,maxMoves:number):string[
 }
 export type CubeLanePhase='queued'|'connecting'|'dispatching'|'waiting'|'provider_wait'|'reasoning'|'answering'|'checking'|'cooldown'|'stopping'|'done';
 export type CubeLaneStatus='waiting'|'solving'|'solved'|'dnf'|'error'|'cancelled';
-export type CubeLane={participantId:string;status:CubeLaneStatus;board:Cubie[];progress:number;moves:string[];requests:number;invalidReplies:number;timeMs?:number;errorCode?:string;phase?:CubeLanePhase;activeMs?:number;activeSince?:number;timeouts?:number;rateRetries?:number;retryAt?:number;rateUntil?:number;rateScope?:string;lastIssue?:string};
+export type CubeLane={participantId:string;status:CubeLaneStatus;board:Cubie[];progress:number;moves:string[];requests:number;invalidReplies:number;timeMs?:number;errorCode?:string;phase?:CubeLanePhase;activeMs?:number;activeSince?:number;timeouts?:number;rateRetries?:number;retryAt?:number;rateUntil?:number;rateScope?:string;rateOrigin?:'provider'|'cached';lastIssue?:string};
 export type CubeRound={index:number;initial:Cubie[];startedAt?:number;finishedAt?:number;lanes:CubeLane[]};
+export type CubeStartCooldown={participantId:string;scope:string;until:number};
 export type CubeEntrant={id:string;displayName:string;modelId?:string;profileId?:string;color?:string};
 export type CubeRaceStatus='draft'|'preparing'|'running'|'completed'|'cancelled'|'interrupted';
 export type CubeRace={id:string;title:string;format:CubeConfig['format'];limitSeconds:number;seed?:string;seedHash:string;status:CubeRaceStatus;createdAt:number;rulesVersion:string;entrants:CubeEntrant[];rounds:CubeRound[];errorCode?:string;settings?:CubeSettings};

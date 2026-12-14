@@ -1,4 +1,4 @@
-import {expect,test} from 'vitest';
+import {expect,test,vi} from 'vitest';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -168,12 +168,14 @@ test('persistent model rate limit preserves other lanes and respects cooldown ac
   await expect.poll(()=>ctx.cubeRaces.get(race.id).status,{timeout:8000}).toBe('interrupted');
   const result=ctx.cubeRaces.get(race.id);expect(result.errorCode).toBe('DESKTOP_RATE_LIMIT');
   expect(result.rounds[0].lanes.filter(l=>l.status==='solved')).toHaveLength(2);
-  expect(result.rounds[0].lanes.find(l=>l.status==='error')).toMatchObject({errorCode:'DESKTOP_RATE_LIMIT',rateScope:'model',requests:1});
+  const original=result.rounds[0].lanes.find(l=>l.status==='error')!;
+  expect(original).toMatchObject({errorCode:'DESKTOP_RATE_LIMIT',rateScope:'model',rateOrigin:'provider',requests:1});
   expect(result.standings.every(s=>s.rank===null)).toBe(true);
   const again=ctx.cubeRaces.create(cfg);ctx.cubeRaces.start(again.id);
   await expect.poll(()=>ctx.cubeRaces.get(again.id).status,{timeout:8000}).toBe('interrupted');
   expect(mock.turns.filter(t=>t.model_id===blocked)).toHaveLength(1);
   expect(ctx.cubeRaces.get(again.id).rounds[0].lanes.filter(l=>l.status==='solved')).toHaveLength(2);
+  expect(ctx.cubeRaces.get(again.id).rounds[0].lanes.find(l=>l.status==='error')).toMatchObject({rateOrigin:'cached',rateUntil:original.rateUntil,requests:0});
   await ctx.app.close();
   const reopened=createServer({store:openStore(dbPath),desktop:new ArenaDesktop(mock.port)});
   try{
@@ -181,6 +183,7 @@ test('persistent model rate limit preserves other lanes and respects cooldown ac
    await expect.poll(()=>reopened.cubeRaces.get(third.id).status,{timeout:8000}).toBe('interrupted');
    expect(mock.turns.filter(t=>t.model_id===blocked)).toHaveLength(1);
    expect(reopened.cubeRaces.get(third.id).rounds[0].lanes.filter(l=>l.status==='solved')).toHaveLength(2);
+   expect(reopened.cubeRaces.get(third.id).rounds[0].lanes.find(l=>l.status==='error')).toMatchObject({rateOrigin:'cached',rateUntil:original.rateUntil,requests:0});
   }finally{await reopened.app.close()}
  }finally{await ctx.app.close().catch(()=>{});await mock.close();rmSync(directory,{recursive:true,force:true})}
 },24000);
@@ -268,3 +271,45 @@ test('HTTP 429 Retry-After is preserved even if the body has a shorter wait',asy
   await expect(desktop.play({chatId:'http-rate-test',modelId:'fixture',prompt:'test',signal:new AbortController().signal,onChallenge:()=>{}})).rejects.toMatchObject({code:'DESKTOP_RATE_LIMIT',rate:{rateScope:'model',retryAfterSeconds:120}});
  }finally{await mock.close()}
 });
+
+test('account cooldown blocks new all-Desktop race before start, retains exact reset across restart, and permits a fresh send after expiry',async()=>{
+ const seed='account-preflight',moves=fastSolution(seed);
+ let limited=true;
+ const mock=await fakeDesktop((res,send)=>{
+  if(limited){event(res,{type:'error',code:'rate_limit',message:'We are rate-limiting this account',wait:1980});res.end();return}
+  done(res,send,fastReply(send,moves));
+ });
+ const directory=mkdtempSync(join(tmpdir(),'cube-account-preflight-')),dbPath=join(directory,'arena.sqlite');
+ const ctx=createServer({store:openStore(dbPath),desktop:new ArenaDesktop(mock.port)});
+ const realNow=Date.now.bind(Date);
+ try{
+  const p=await ctx.autoplay.sync(),cfg={title:'Account limit',participantIds:p.ids.slice(0,4),format:'single',seed,settings:{...fastSettings,parallel:1}};
+  const first=ctx.cubeRaces.create(cfg);ctx.cubeRaces.start(first.id);
+  await expect.poll(()=>ctx.cubeRaces.get(first.id).status,{timeout:8000}).toBe('interrupted');
+  const lanes=ctx.cubeRaces.get(first.id).rounds[0].lanes;
+  const until=lanes.find(l=>l.requests===1)!.rateUntil!;
+  expect(lanes.every(l=>l.rateUntil===until&&l.rateScope==='account')).toBe(true);
+  expect(mock.turns).toHaveLength(1);
+  const draft=ctx.cubeRaces.create(cfg);
+  expect(draft.startCooldowns).toHaveLength(4);
+  const path='/api/v1/cube-races/'+draft.id+'/start';
+  const denied=await ctx.app.inject({method:'POST',url:path,payload:{}});
+  expect(denied.statusCode).toBe(409);expect(denied.json().code).toBe('DESKTOP_COOLDOWN_ACTIVE');
+  expect(ctx.cubeRaces.get(draft.id)).toMatchObject({status:'draft',rounds:[]});
+  expect(mock.turns).toHaveLength(1);
+  await ctx.app.close();
+  const reopened=createServer({store:openStore(dbPath),desktop:new ArenaDesktop(mock.port)});
+  try{
+   expect(reopened.cubeRaces.get(draft.id).startCooldowns?.every(c=>c.until===until)).toBe(true);
+   expect(()=>reopened.cubeRaces.start(draft.id)).toThrow('Гонка остаётся черновиком');
+   expect(mock.turns).toHaveLength(1);
+   limited=false;
+   const offset=until-realNow()+1000;vi.spyOn(Date,'now').mockImplementation(()=>realNow()+offset);
+   expect(reopened.cubeRaces.get(draft.id).startCooldowns).toEqual([]);
+   reopened.cubeRaces.start(draft.id);
+   await expect.poll(()=>reopened.cubeRaces.get(draft.id).status,{timeout:8000}).toBe('completed');
+   expect(mock.turns).toHaveLength(5);
+   expect(reopened.cubeRaces.get(draft.id).rounds[0].lanes.every(l=>l.status==='solved')).toBe(true);
+  }finally{vi.restoreAllMocks();await reopened.app.close()}
+ }finally{vi.restoreAllMocks();await ctx.app.close().catch(()=>{});await mock.close();rmSync(directory,{recursive:true,force:true})}
+},24000);

@@ -3,7 +3,18 @@ import {DesktopError} from '../transport/desktop.js';
 
 export type CubeRateScope='daily'|'model'|'modality'|'account'|'unknown';
 export type CubeRate={scope:CubeRateScope;seconds?:number};
-type Cooldown={until:number;scope:CubeRateScope};
+export type Cooldown={until:number;scope:CubeRateScope};
+// This is a local admission denial, not a new HTTP/SSE rate-limit response.
+export class CubeCooldownError extends DesktopError{
+ constructor(readonly cooldown:Cooldown|undefined){
+  super('DESKTOP_RATE_LIMIT','Сохранённый лимит Arena Desktop ещё действует. Запрос не отправлен.',undefined,{rateScope:cooldown?.scope??'unknown'});
+ }
+}
+export function activeCubeCooldown(state:CubeCooldowns,id:string,now=Date.now()):Cooldown|undefined{
+ const global=state.global,model=state.models.get(id);
+ const current=global&&(!model||global.until>=model.until)?global:model;
+ return current&&current.until>now?current:undefined;
+}
 export function cubeRate(error:unknown):CubeRate|undefined{
  if(error instanceof DesktopError&&error.code==='DESKTOP_RATE_LIMIT')return {scope:error.rate?.rateScope??'unknown',seconds:error.rate?.retryAfterSeconds};
  return undefined;
@@ -29,8 +40,7 @@ export class CubePacing{
  private globalWindows=0;
  constructor(private readonly parallel:number,private readonly spacing:number,private readonly cooldowns=createCubeCooldowns()){}
  private cooldown(id:string){
-  const {global,models}=this.cooldowns,model=models.get(id);
-  return global&&(!model||global.until>=model.until)?global:model;
+  return activeCubeCooldown(this.cooldowns,id);
  }
  blocked(id:string,desktop:boolean){return desktop&&(this.blockedGlobal||this.blockedModels.has(id)||(this.cooldown(id)?.until??0)>Date.now()+30000)}
  private readyAt(id:string,desktop:boolean){return desktop?Math.max(this.cooldowns.nextDesktop,this.cooldown(id)?.until??0):0}
@@ -58,8 +68,7 @@ export class CubePacing{
    for(;;){
     signal.throwIfAborted();
     if(this.blocked(id,desktop)){
-     const cooldown=this.cooldown(id),seconds=Math.max(0,Math.ceil(((cooldown?.until??0)-Date.now())/1000));
-     throw new DesktopError('DESKTOP_RATE_LIMIT','Лимит не снят; автоматический повтор остановлен.',undefined,{rateScope:cooldown?.scope??'unknown',retryAfterSeconds:seconds||undefined});
+     throw new CubeCooldownError(this.cooldown(id));
     }
     const now=Date.now(),ready=this.readyAt(id,desktop);
     const first=this.queue.find(t=>!this.blocked(t.id,t.desktop)&&this.readyAt(t.id,t.desktop)<=now);

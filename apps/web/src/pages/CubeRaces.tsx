@@ -6,12 +6,12 @@ import {DesktopCatalogue,useDesktop} from '../desktop.js';
 import type {Participant} from '../../../../packages/shared/src/index.js';
 import {apiProfile,fixedEffort} from '../../../../packages/shared/src/chat-profiles.js';
 import {formatEffort,effortLabels} from '../../../../packages/shared/src/effort.js';
-import {cubeFromBoard,cubeFacelets,cubeDifficulties,cubeModes,cubeBatchLimit,maxCubeParticipants,type CubeSettings,type CubeRace,type CubeStanding,type CubeLane,type CubeRound,type CubeEntrant} from '../../../../packages/core/src/cube-race.js';
+import {cubeFromBoard,cubeFacelets,cubeDifficulties,cubeModes,cubeBatchLimit,maxCubeParticipants,type CubeSettings,type CubeRace,type CubeStanding,type CubeLane,type CubeRound,type CubeEntrant,type CubeStartCooldown} from '../../../../packages/core/src/cube-race.js';
 import {PALETTES,type Face} from '../../../../packages/core/src/cubic-engine.js';
 import {CubeCanvas} from '../games/CubeCanvas.js';
 import {BoardFocus} from '../games/BoardFocus.js';
 
-type RaceView=CubeRace&{standings:CubeStanding[]};
+type RaceView=CubeRace&{standings:CubeStanding[];startCooldowns?:CubeStartCooldown[]};
 type RaceSummary=Pick<CubeRace,'id'|'title'|'status'|'format'|'createdAt'>&{entrantCount:number;roundCount:number};
 const labels:Record<string,string>={draft:'Черновик',preparing:'Подготовка',running:'Гонка',completed:'Завершено',cancelled:'Отменено',interrupted:'Прервано',waiting:'Ожидание',solving:'Решает',solved:'Собран',dnf:'DNF',error:'Ошибка транспорта'};
 const phases:Record<string,string>={queued:'Очередь отправки',connecting:'Проверка подключения',dispatching:'Отправка запроса',waiting:'Ожидание Arena Desktop / API',provider_wait:'Очередь / повтор внутри Desktop',reasoning:'Рассуждает',answering:'Генерирует ходы',checking:'Проверка судьёй',cooldown:'Пауза по лимиту',stopping:'Останавливаем запрос',done:'Завершил'};
@@ -19,6 +19,8 @@ const issueLabels:Record<string,string>={DESKTOP_RATE_LIMIT:'Лимит Arena De
 const scopeLabels:Record<string,string>={daily:'дневной',model:'модели',modality:'текстовых запросов',account:'аккаунта',unknown:'область неизвестна'};
 const active=(race?:Pick<CubeRace,'status'>)=>race?.status==='preparing'||race?.status==='running';
 const seconds=(ms:number|null|undefined)=>ms===null||ms===undefined?'—':(ms/1000).toFixed(2)+' с';
+const localTime=(until:number)=>new Date(until).toLocaleString();
+const countdown=(until:number,now:number)=>{const s=Math.max(0,Math.ceil((until-now)/1000));return Math.floor(s/60)+' мин '+s%60+' с'};
 
 export function CubeRacesPage(){
  const people=useData<Participant[]>('/participants'),history=useData<RaceSummary[]>('/cube-races');
@@ -85,7 +87,7 @@ function LaneCard({lane,entrant,round,now,limit}:{lane:CubeLane;entrant:CubeEntr
   <div className="cube-lane-heading"><div><strong style={{color:entrant.color||undefined}}>{entrant.displayName}</strong><small>{status}{retry?' · '+retry+' с':''}{lane.errorCode?' · '+(issueLabels[lane.errorCode]??lane.errorCode):''}</small></div><strong className="cube-clock">{lane.status==='dnf'?'DNF':seconds(elapsed)}</strong></div>
   <BoardFocus><div className="cube-render"><CubeCanvas initial={round.initial} moves={shown} label={'3D кубик '+entrant.displayName}/><CubeNet lane={lane} initial={round.initial} at={at}/></div></BoardFocus>
   <div className="cube-lane-stats"><span>{lane.progress}/54 наклеек по центрам</span><span>{lane.moves.length} ходов · {lane.requests} запросов</span></div>
-  {(lane.rateRetries||lane.rateScope||lane.timeouts||lane.invalidReplies||lane.lastIssue)?<small className="cube-lane-diagnostic">Лимиты: {lane.rateRetries??0}{lane.rateScope?' ('+(scopeLabels[lane.rateScope]??lane.rateScope)+')':''} · таймауты: {lane.timeouts??0} · ошибки: {lane.invalidReplies}{lane.lastIssue?' · '+(issueLabels[lane.lastIssue]??lane.lastIssue):''}{lane.status==='error'&&lane.rateUntil&&lane.rateUntil>now?' · не ранее '+new Date(lane.rateUntil).toLocaleTimeString():''}</small>:null}
+  {(lane.rateRetries||lane.rateScope||lane.timeouts||lane.invalidReplies||lane.lastIssue)?<small className="cube-lane-diagnostic">Лимиты: {lane.rateRetries??0}{lane.rateScope?' ('+(scopeLabels[lane.rateScope]??lane.rateScope)+')':''} · таймауты: {lane.timeouts??0} · ошибки: {lane.invalidReplies}{lane.lastIssue?' · '+(issueLabels[lane.lastIssue]??lane.lastIssue):''}{lane.rateOrigin==='cached'?' · сохранённый лимит, без новой отправки':''}{lane.status==='error'&&lane.rateUntil?' · не ранее '+localTime(lane.rateUntil):''}</small>:null}
   <progress max={54} value={lane.progress} aria-label="Наклейки совпадают с центрами"/>
   {!live&&lane.moves.length>0&&<label>Повтор ходов: {at??lane.moves.length}/{lane.moves.length}<input aria-label={'Повтор '+entrant.displayName} type="range" min={0} max={lane.moves.length} value={at??lane.moves.length} onChange={e=>setAt(Number(e.target.value))}/><button type="button" className="button secondary" onClick={()=>setAt(null)}>К итоговой позиции</button></label>}
  </article>
@@ -94,18 +96,23 @@ export function CubeRacePage(){
  const {id}=useParams();const path='/cube-races/'+id;
  const data=useData<RaceView>(path),race=data.data;
  const [error,setError]=useState(''),[busy,setBusy]=useState(false),[consent,setConsent]=useState(false),[roundIndex,setRoundIndex]=useState<number|null>(null),[now,setNow]=useState(Date.now());
- const isActive=active(race);
+ const isActive=active(race),isDraft=race?.status==='draft';
  useEffect(()=>{if(!isActive)return;const poll=window.setInterval(data.refresh,650),clock=window.setInterval(()=>setNow(Date.now()),100);return()=>{clearInterval(poll);clearInterval(clock)}},[isActive,data.refresh]);
+ useEffect(()=>{if(!isDraft)return;const poll=window.setInterval(data.refresh,5000),clock=window.setInterval(()=>setNow(Date.now()),1000);return()=>{clearInterval(poll);clearInterval(clock)}},[isDraft,data.refresh]);
  if(!race)return data.error?<ErrorNotice>{data.error}</ErrorNotice>:<Loading/>;
  const round=race.rounds.find(r=>r.index===roundIndex)??race.rounds.at(-1);
  const requiresApi=race.entrants.some(e=>!e.modelId&&!!e.profileId);
  const fewest=race.settings?.mode==='fewest';
- async function command(action:'start'|'stop'){setBusy(true);setError('');try{data.setData(await post<RaceView>(path+'/'+action,action==='start'?{apiConsent:consent}:undefined));data.refresh()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
+ const cooldowns=(race.startCooldowns??[]).filter(c=>c.until>now),allBlocked=cooldowns.length===race.entrants.length;
+ const neverSent=race.status==='interrupted'&&race.errorCode==='DESKTOP_RATE_LIMIT'&&race.rounds.length>0&&race.rounds.every(r=>r.lanes.every(l=>l.requests===0&&l.errorCode==='DESKTOP_RATE_LIMIT'));
+ const cachedUntil=Math.max(0,...race.rounds.flatMap(r=>r.lanes.map(l=>l.rateUntil??0)));
+ async function command(action:'start'|'stop'){setBusy(true);setError('');try{data.setData(await post<RaceView>(path+'/'+action,action==='start'?{apiConsent:consent}:undefined));data.refresh()}catch(e){setError((e as Error).message);data.refresh()}finally{setBusy(false)}}
  return <>
  <Head kicker={"CUBE ARENA · "+(race.format==='ao5'?'AVERAGE OF 5':'SINGLE')} title={race.title} description={race.entrants.length+' участников · '+race.limitSeconds+' с на сборку · '+(race.settings?cubeModes[race.settings.mode]+' · '+cubeDifficulties[race.settings.difficulty-1].turns+' поворотов · ':'')+labels[race.status]} actions={<Link className="button secondary" to="/cube-races">Все гонки</Link>}/>
- <ErrorNotice>{error||data.error||(race.errorCode?(isActive?'Часть участников недоступна ('+race.errorCode+'). Остальные могут продолжать. ':race.status==='cancelled'?'Гонка остановлена. ':'Гонка прервана: '+race.errorCode+'. ')+(isActive?'':'Результаты сохранены, итоговый рейтинг не присваивается. ')+(race.errorCode==='DESKTOP_RATE_LIMIT'?'Достигнут лимит провайдера. Повтор ограничен; проверьте лимиты Arena Desktop.':''):'')}</ErrorNotice>
+ <ErrorNotice>{error||data.error||(neverSent?'Запуск был заблокирован сохранённым лимитом Arena Desktop. Ни одного запроса не отправлено.'+(cachedUntil?' Разрешённая повторная отправка не ранее '+localTime(cachedUntil)+'.':'')+' Это не новый ответ провайдера.':race.errorCode?(isActive?'Часть участников недоступна ('+race.errorCode+'). Остальные могут продолжать. ':race.status==='cancelled'?'Гонка остановлена. ':'Гонка прервана: '+race.errorCode+'. ')+(isActive?'':'Результаты сохранены, итоговый рейтинг не присваивается. ')+(race.errorCode==='DESKTOP_RATE_LIMIT'?'Достигнут лимит провайдера. Повтор ограничен; проверьте лимиты Arena Desktop.':''):'')}</ErrorNotice>
  <section className="panel cube-control">
-  {race.status==='draft'?<><h2>Готово к старту</h2><p>Состав зафиксирован. Каждый участник получит одинаковое состояние кубика и отдельный чат. {race.settings?'Запросы отправляются параллельно с регулируемым интервалом; время локальной очереди не входит в результат.':'У всех общий момент старта.'}</p><div className="cube-entrant-names">{race.entrants.map(p=><span key={p.id}>{p.displayName}</span>)}</div>{requiresApi&&<label className="check-label"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/>Разрешаю расходы по API</label>}<button className="button primary" disabled={busy||requiresApi&&!consent} onClick={()=>void command('start')}>Запустить гонку</button></>:isActive?<><strong>{race.status==='preparing'?'Проверяем подключения…':'Гонка идёт · сборка '+(race.rounds.at(-1)?.index??1)+'/'+(race.format==='ao5'?5:1)}</strong><button className="button secondary" disabled={busy} onClick={()=>void command('stop')}>Остановить гонку</button></>:<><strong>{labels[race.status]}</strong><button className="button secondary" onClick={async()=>{try{download('cube-race-'+race.id+'.json',JSON.stringify(await api<RaceView>(path),null,2),'application/json')}catch(e){setError((e as Error).message)}}}>Экспорт результатов JSON</button></>}
+  {race.status==='draft'?<><h2>Готово к старту</h2><p>Состав зафиксирован. Каждый участник получит одинаковое состояние кубика и отдельный чат. {race.settings?'Запросы отправляются параллельно с регулируемым интервалом; время локальной очереди не входит в результат.':'У всех общий момент старта.'}</p><div className="cube-entrant-names">{race.entrants.map(p=><span key={p.id}>{p.displayName}</span>)}</div>{requiresApi&&<label className="check-label"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/>Разрешаю расходы по API</label>}{cooldowns.length>0&&<div role="status" className="cube-lane-diagnostic"><strong>Сохранённый лимит Arena Desktop</strong><p>{allBlocked?'Все выбранные участники ограничены. Гонка останется черновиком.':'Часть участников ограничена. Если начать сейчас, результат может быть неполным.'} Запросы к ограниченным моделям раньше срока не отправляются.</p>{cooldowns.map(c=><div key={c.participantId}>{race.entrants.find(e=>e.id===c.participantId)?.displayName} · {scopeLabels[c.scope]??c.scope} · не ранее {localTime(c.until)} ({countdown(c.until,now)})</div>)}<p>Отсчёт обновляется автоматически; он показывает сохранённый срок, а не подтверждённый сброс на стороне провайдера.</p></div>}
+  <button className="button primary" disabled={busy||allBlocked||requiresApi&&!consent} onClick={()=>void command('start')}>Запустить гонку</button></>:isActive?<><strong>{race.status==='preparing'?'Проверяем подключения…':'Гонка идёт · сборка '+(race.rounds.at(-1)?.index??1)+'/'+(race.format==='ao5'?5:1)}</strong><button className="button secondary" disabled={busy} onClick={()=>void command('stop')}>Остановить гонку</button></>:<><strong>{labels[race.status]}</strong><button className="button secondary" onClick={async()=>{try{download('cube-race-'+race.id+'.json',JSON.stringify(await api<RaceView>(path),null,2),'application/json')}catch(e){setError((e as Error).message)}}}>Экспорт результатов JSON</button></>}
   <small>Seed SHA-256: <code>{race.seedHash}</code>{race.seed?' · Seed: '+race.seed:''}</small>
  </section>
  {round&&<>
