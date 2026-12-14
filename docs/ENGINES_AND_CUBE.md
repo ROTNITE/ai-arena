@@ -52,3 +52,34 @@ An interrupted server run is marked interrupted on restart. This discipline is s
 The digital format is WCA-inspired, not WCA-certified: random-move scrambles are not uniform WCA random-state scrambles,
 inspection and physical timer penalties do not apply, and model/provider delivery latency is counted. Provider-side queues/rate limits cannot be removed by Arena.
 A fresh server-side database migration v7 adds a dedicated cube-race table; normal SQLite backups include it. Prior game rules and saved games are unchanged.
+
+
+## Cube Arena v2: fast response and pacing
+
+New UI defaults: 4-turn scramble (level 2), Step-by-step, Single, 120 s active budget,
+25 s per request, up to two simultaneous requests, 3 s between Desktop dispatches.
+These defaults match the upstream Desktop gentle pacer (two text sends in flight, 3 s token refill).
+The actual client version and provider may differ; do not disable their limits or use account failover.
+Legacy saved races and callers without settings retain v1 scramble and common-clock semantics.
+Eight scramble lengths: 2, 4, 6, 8, 12, 16, 22, 30 turns. Length is not a proven optimal distance.
+Speedsolve accepts 1–30 turns per response; Step-by-step 1–5; Fewest Moves 1–80 and Single only.
+Fewest counts every actual face turn (including a half-turn as one); equal counts share a place.
+The model receives current facelets, its own recent turns, a target and hard request deadline,
+and remaining active time. It is asked to return several sequential turns in one short reply,
+not a complete long analysis. V2 accepts a bound MOVES line or strict JSON ACTION.
+The example sequence is deliberately omitted. Repeated board states produce feedback.
+One isolated Desktop chat per attempt is reused after successful responses; API context retains
+the two latest accepted exchanges. Confirmed cancellation may require a fresh chat of the same model.
+Models/effort are never substituted. A prompt cannot control an external model's internal reasoning.
+Active time includes connection checks and provider response time; local queue, backoff and stop
+cleanup are excluded. This is a v2 timing discipline, not directly comparable to v1 wall-clock results.
+Each lane has a 5–120 s configurable request cap; after a confirmed stop, retry with a 1–3-turn prompt.
+Three consecutive generation deadlines or exhaustion of active time produce DNF.
+Rate limits are not model failures: honor provider Retry-After, use conservative bounded backoff
+when absent, no automatic retry for a daily limit, and at most two retries per participant (at most one additional retry when Desktop has already retried a 429 internally).
+Cooldowns are retained between races and restored from unexpired persisted lane diagnostics after a server restart; legacy exports without retry metadata cannot establish a reset time. Model-scoped limits do not block unrelated models; account/modality/unknown scopes pace Desktop
+dispatch globally. Other in-flight lanes may finish. A persistent transport error excludes that lane
+from subsequent attempts; the race retains all available results and does not award final ranks.
+The scheduler cannot remove provider-side quotas, internal queues or verify real-world reasoning speed.
+If Desktop reports its own pacing or automatic 429 retry and the request deadline expires, classify it as a transport issue, not model DNF, and do not stack another automatic send on top of it. Desktop busy/context recovery is limited to one attempt.
+No provider credentials, hidden reasoning text, or response content are written to lane diagnostics.

@@ -1,6 +1,6 @@
 import {expect,test} from 'vitest';
 import {Cube,FACE_IDS,inverse} from '../../packages/core/src/cubic-engine.js';
-import {cubeScramble,cubeFromMoves,cubeFromBoard,cubeFacelets,cubePrompt,parseCubeReply,cubeConfigSchema,cubeStandings,type CubeRace,type CubeLane} from '../../packages/core/src/cube-race.js';
+import {cubeScramble,cubeFromMoves,cubeFromBoard,cubeFacelets,cubePrompt,parseCubeReply,cubeFastPrompt,parseFastCubeReply,cubeDifficulties,cubeBatchLimit,cubeSettingsSchema,cubeConfigSchema,cubeStandings,type CubeRace,type CubeLane} from '../../packages/core/src/cube-race.js';
 test('CUBIC preserves every face and color for 1000 seeded scrambles, clone and exact inverse',()=>{
  const seen=new Set<string>(),solved=new Cube().snapshot();
  for(let i=0;i<1000;i++){
@@ -43,4 +43,34 @@ test('Ao5 trims best/worst, allows one DNF, rejects two DNF, handles ties and in
  expect(rows.map(r=>r.rank)).toEqual([1,2,2,2,null]);expect(rows.map(r=>r.averageMs)).toEqual([3000,3000,3000,3000,null]);
  expect(cubeStandings({...race,status:'interrupted'}).every(r=>r.rank===null)).toBe(true);
  expect(cubeStandings({...race,rounds:rounds.slice(0,4)}).every(r=>!r.complete&&r.rank===null)).toBe(true);
+});
+
+test('eight difficulty levels preserve v1 seed compatibility and exact geometry over 800 seeded scrambles',()=>{
+ expect(cubeDifficulties.map(d=>d.turns)).toEqual([2,4,6,8,12,16,22,30]);
+ for(let difficulty=1;difficulty<=8;difficulty++)for(let i=0;i<100;i++){
+  const seed='difficulty/'+i,moves=cubeScramble(seed,3,difficulty),cube=cubeFromMoves(moves);
+  expect(moves).toHaveLength(cubeDifficulties[difficulty-1].turns);expect(moves).toEqual(cubeScramble(seed,3,difficulty));
+  expect(cube.solved()).toBe(false);expect(cubeFromMoves([...moves,...moves.toReversed().map(inverse)]).solved()).toBe(true);
+  if(difficulty===7)expect(moves).toEqual(cubeScramble(seed,3));
+ }
+},30000);
+test('v2 compact replies are decision bound and capped; prompt does not contain a copyable example',()=>{
+ const cube=cubeFromMoves(cubeScramble('secret-v2',1,2)),id='00000000-0000-4000-8000-000000000001',prefix='DECISION_ID: '+id+'\n';
+ expect(parseFastCubeReply(prefix+"MOVES: U R' F2",id,5)).toEqual(['U',"R'",'F2']);
+ expect(parseFastCubeReply(prefix+'ACTION: {\n"moves": ["U","F2"]\n}',id,5)).toEqual(['U','F2']);
+ expect(parseFastCubeReply('\x60\x60\x60text\n'+prefix+'MOVES: R\n\x60\x60\x60',id,5)).toEqual(['R']);
+ for(const reply of [prefix+'MOVES: R U F B D L',prefix+'MOVES: R X',prefix+'MOVES: R\nextra',prefix+'ACTION: {"moves":["R"],"time":0}',prefix+'ACTION: {"moves":[]}',prefix+'MOVES: <placeholder>','MOVES: R','DECISION_ID: other\nMOVES: R'])expect(parseFastCubeReply(reply,id,5)).toBeNull();
+ expect(cubeBatchLimit('step')).toBe(5);expect(cubeBatchLimit('speedsolve')).toBe(30);expect(cubeBatchLimit('fewest')).toBe(80);
+ const prompt=cubeFastPrompt(cube,id,120000,400,25000,'step',[],undefined);
+ expect(prompt).toContain('Return 1–5 sequential moves now');expect(prompt).toContain('REQUEST_DEADLINE_MS: 25000');expect(prompt).toContain('FACELETS: '+JSON.stringify(cubeFacelets(cube)));expect(prompt).not.toContain('secret-v2');expect(prompt).not.toContain('["R","U');
+ expect(cubeFastPrompt(cube,id,120000,400,25000,'speedsolve',['U'], 'timeout',true)).toContain('Return 1–3 sequential moves now');
+ expect(cubeSettingsSchema.safeParse({difficulty:9}).success).toBe(false);expect(cubeSettingsSchema.safeParse({pacingMs:0}).success).toBe(false);
+ const cfg={title:'test',participantIds:['550e8400-e29b-41d4-a716-446655440000','550e8400-e29b-41d4-a716-446655440001'],settings:{mode:'fewest'}};
+ expect(cubeConfigSchema.safeParse(cfg).success).toBe(false);expect(cubeConfigSchema.safeParse({...cfg,format:'single'}).success).toBe(true);
+});
+test('fewest moves ranks by actual turns, not speed, and shares equal ranks',()=>{
+ const entrants=['fast','slow','tie','dnf'].map(id=>({id,displayName:id}));
+ const lanes=entrants.map((p,i)=>({participantId:p.id,status:i===3?'dnf':'solved',board:[],progress:54,moves:Array([10,4,4,2][i]).fill('U'),requests:1,invalidReplies:0,timeMs:[100,1000,2000,undefined][i]}) as CubeLane);
+ const race={format:'single' as const,status:'completed' as const,entrants,rounds:[{index:1,initial:[],lanes}],settings:cubeSettingsSchema.parse({mode:'fewest'})};
+ const rows=cubeStandings(race);expect(rows.map(r=>r.participantId)).toEqual(['slow','tie','fast','dnf']);expect(rows.map(r=>r.rank)).toEqual([1,1,3,null]);expect(rows.map(r=>r.bestMoves)).toEqual([4,4,10,null]);
 });

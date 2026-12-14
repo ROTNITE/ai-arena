@@ -71,13 +71,14 @@ export function isGenerationError(text: unknown): boolean {
 }
 const generationError = () => new DesktopError('DESKTOP_GENERATION', 'Модель не сгенерировала ответ. Ход и число попыток не изменились.');
 function rateNotice(details:Record<string,unknown>={}) {
-  const message=typeof details.message==='string'?details.message.slice(0,600):'';
-  const rateScope=/daily (?:usage|spend) limit/i.test(message)?'daily'
+  const message=(typeof details.message==='string'?details.message:typeof details.error==='string'?details.error:'').slice(0,600);
+  const rateScope=/daily(?: (?:usage|spend|request|credit))? (?:limit|quota)/i.test(message)?'daily'
     :/that model is rate-limited/i.test(message)?'model'
     :/the (?:text|image|video|code|web search) rate limit/i.test(message)?'modality'
     :/rate-limiting this account/i.test(message)?'account':'unknown';
-  const wait=typeof details.wait==='number'&&Number.isFinite(details.wait)?Math.ceil(details.wait):0;
-  return {rateScope,retryAfterSeconds:wait>0&&wait<=86400?wait:undefined} as const;
+  const rawWait=details.wait??details.retry_after??details.retryAfterSeconds;
+  const wait=(typeof rawWait==='number'||typeof rawWait==='string'&&/^\d+(?:\.\d+)?$/.test(rawWait))&&Number.isFinite(Number(rawWait))?Math.ceil(Number(rawWait)):0;
+  return {rateScope,retryAfterSeconds:wait>0?Math.min(wait,86400):undefined} as const;
 }
 function classify(code: unknown, status?: number, details?:Record<string,unknown>) {
   if (code === 'challenge' || code === 'recaptcha') return new DesktopError('DESKTOP_CHALLENGE', 'Завершите проверку человека в Arena Desktop и продолжите матч.', 'recaptcha');
@@ -166,7 +167,9 @@ export async function desktopReply(response: Response, request: Pick<MoveRequest
     } else if (raw.type === 'ping') {
       counts.heartbeat++;
     } else if (raw.type === 'auto_retry') {
-      trace({kind:'desktop_retry',attempt:numberField(raw.attempt),index:numberField(raw.max)});
+      trace({kind:'desktop_retry',attempt:numberField(raw.attempt),index:numberField(raw.max),code:typeof raw.code==='string'&&(errorCodes.has(raw.code)||raw.code==='account_switch')?raw.code:undefined});
+    } else if(raw.type==='account_switched') {
+      trace({kind:'desktop_retry',code:'account_switch'});
     } else if (raw.type === 'notice' && typeof raw.text==='string') {
       const message=raw.text.slice(0,500).toLowerCase();
       const note:TraceNote = message.includes('pacing requests') ? 'desktop_notice' :
@@ -272,6 +275,13 @@ export class ArenaDesktop {
         this.token = undefined;
         this.epoch++;
         throw new DesktopError('DESKTOP_RECONNECT', 'Локальная сессия Arena Desktop изменилась. Повторите подключение или продолжите матч.');
+      }
+      if(response.status===429){
+        const header=response.headers.get('retry-after');
+        if(header){
+          const seconds=/^\d+$/.test(header)?Number(header):Math.ceil((Date.parse(header)-Date.now())/1000);
+          if(Number.isFinite(seconds)&&seconds>=0)error.wait=Math.max(rateNotice(error).retryAfterSeconds??0,seconds);
+        }
       }
       throw classify(error.code, response.status,error);
     }

@@ -2,10 +2,12 @@ import {createHash,randomUUID} from 'node:crypto';
 import {ArenaError,type Arena} from './arena.js';
 import type {Store} from '../db/store.js';
 import type {ArenaDesktop} from '../transport/desktop.js';
+import {CubePacing,cubeRate,createCubeCooldowns,rememberCubeCooldown,cubeRateScope} from './cube-pacing.js';
+import type {TraceInput} from '../../../../packages/shared/src/desktop-trace.js';
 import type {ChatApis} from '../transport/chat-api.js';
 import {apiProfile} from '../../../../packages/shared/src/chat-profiles.js';
 import {modelIdentity} from '../../../../packages/shared/src/model.js';
-import {cubeConfigSchema,cubeRulesVersion,cubeScramble,cubeFromMoves,cubeFromBoard,cubePrompt,parseCubeReply,cubeMaxMoves,cubeMaxRequests,cubeStandings,type CubeRace,type CubeRound,type CubeLane,type CubeEntrant} from '../../../../packages/core/src/cube-race.js';
+import {cubeConfigSchema,cubeRulesVersion,cubeFastRulesVersion,cubeBatchLimit,cubeFastPrompt,parseFastCubeReply,cubeScramble,cubeFromMoves,cubeFromBoard,cubePrompt,parseCubeReply,cubeMaxMoves,cubeMaxRequests,cubeStandings,type CubeRace,type CubeRound,type CubeLane,type CubeEntrant,type CubeLanePhase} from '../../../../packages/core/src/cube-race.js';
 
 type Job={race:CubeRace;controller:AbortController;promise:Promise<void>;release:()=>void;stopRequested:boolean};
 const active=(race:CubeRace)=>race.status==='running'||race.status==='preparing';
@@ -13,12 +15,30 @@ const code=(e:unknown)=>typeof e==='object'&&e!==null&&'code' in e&&typeof e.cod
 const apiFor=(entrant:CubeEntrant)=>apiProfile({chatProfileId:entrant.profileId});
 export class CubeRaces{
  private job?:Job;
+ private readonly cooldowns=createCubeCooldowns();
  private readonly supported:boolean;
  constructor(private readonly store:Store,private readonly arena:Arena,private readonly desktop:ArenaDesktop|undefined,private readonly apis:ChatApis,private readonly reserve:()=>()=>void){
   this.supported=Number(store.db.prepare('PRAGMA user_version').get()?.user_version)>=7;
+  if(this.supported){
+   const now=Date.now();
+   // Persisted diagnostics already contain the provider's earliest retry
+   // time. Restore only live cooldowns, without loading full cube snapshots.
+   const saved=store.all<{modelId:string;scope:unknown;until:number}>(`
+    SELECT json_extract(e.value,'$.modelId') AS modelId,
+           json_extract(l.value,'$.rateScope') AS scope,
+           json_extract(l.value,'$.rateUntil') AS until
+    FROM cube_races c, json_each(c.payload,'$.rounds') r,
+         json_each(r.value,'$.lanes') l, json_each(c.payload,'$.entrants') e
+    WHERE c.created_at>=? AND json_type(l.value,'$.rateUntil')='integer'
+      AND json_extract(l.value,'$.rateUntil')>?
+      AND json_type(e.value,'$.modelId')='text'
+      AND json_extract(e.value,'$.id')=json_extract(l.value,'$.participantId')
+   `,now-7*86400000,now);
+   for(const entry of saved)rememberCubeCooldown(this.cooldowns,entry.modelId,cubeRateScope(entry.scope),entry.until);
+  }
   if(this.supported)for(const row of store.all<{payload:string}>("SELECT payload FROM cube_races WHERE status IN ('running','preparing')")){
    const race=JSON.parse(row.payload) as CubeRace;race.status='interrupted';race.errorCode='SERVER_RESTART';
-   for(const round of race.rounds){for(const lane of round.lanes)if(lane.status==='solving'||lane.status==='waiting')lane.status='cancelled';if(round.startedAt&&!round.finishedAt)round.finishedAt=Date.now();}
+   for(const round of race.rounds){for(const lane of round.lanes)if(lane.status==='solving'||lane.status==='waiting'){lane.status='cancelled';lane.phase='done';delete lane.activeSince;delete lane.retryAt;}if(round.startedAt&&!round.finishedAt)round.finishedAt=Date.now();}
    this.save(race);
   }
  }
@@ -42,7 +62,7 @@ export class CubeRaces{
   if(new Set(people.map(modelIdentity)).size!==people.length)throw new ArenaError(422,'CUBE_DUPLICATE','Одна модель не может занимать два места.');
   const entrants=people.map(p=>({id:p.id,displayName:p.displayName,modelId:p.desktopModelId,profileId:apiProfile(p)?.id,color:p.color}));
   const seed=cfg.seed??randomUUID();
-  const race:CubeRace={id:randomUUID(),title:cfg.title,format:cfg.format,limitSeconds:cfg.limitSeconds,seed,seedHash:createHash('sha256').update(seed).digest('hex'),status:'draft',createdAt:Date.now(),rulesVersion:cubeRulesVersion,entrants,rounds:[]};
+  const race:CubeRace={id:randomUUID(),title:cfg.title,format:cfg.format,limitSeconds:cfg.limitSeconds,seed,seedHash:createHash('sha256').update(seed).digest('hex'),status:'draft',createdAt:Date.now(),rulesVersion:cfg.settings?cubeFastRulesVersion:cubeRulesVersion,entrants,rounds:[],...(cfg.settings?{settings:cfg.settings}:{})};
   this.save(race);return this.view(race);
  }
  start(id:string,consent=false){
@@ -72,21 +92,30 @@ export class CubeRaces{
     if(race.entrants.some(e=>e.modelId&&!available.has(e.modelId)))throw new ArenaError(422,'CUBE_MODEL_UNAVAILABLE','Выбранная модель недоступна в Arena Desktop.');
    }
    controller.signal.throwIfAborted();race.status='running';this.save(race);
+   const pacing=new CubePacing(race.settings?.parallel??race.entrants.length,race.settings?.pacingMs??0,this.cooldowns);
+   const unavailable=new Map<string,string>();
    for(let index=1;index<=(race.format==='ao5'?5:1);index++){
     controller.signal.throwIfAborted();
-    const cube=cubeFromMoves(cubeScramble(race.seed!,index)),initial=structuredClone(cube.cubies);
-    const round:CubeRound={index,initial,lanes:race.entrants.map(e=>({participantId:e.id,status:'solving',board:structuredClone(initial),progress:cube.progress(),moves:[],requests:0,invalidReplies:0}))};
+    const cube=cubeFromMoves(cubeScramble(race.seed!,index,race.settings?.difficulty??7)),initial=structuredClone(cube.cubies);
+    const round:CubeRound={index,initial,lanes:race.entrants.map(e=>({participantId:e.id,status:'solving',board:structuredClone(initial),progress:cube.progress(),moves:[],requests:0,invalidReplies:0,...(race.settings?{phase:'queued' as const,activeMs:0,timeouts:0,rateRetries:0}:{})}))};
     race.rounds.push(round);
     round.startedAt=Date.now();const start=performance.now(),limit=race.limitSeconds*1000;
-    const deadline=AbortSignal.timeout(limit),signal=AbortSignal.any([controller.signal,deadline]);
+    const wallLimit=race.settings?limit*race.entrants.length+180000:limit;
+    const deadline=AbortSignal.timeout(wallLimit),signal=AbortSignal.any([controller.signal,deadline]);
     this.save(race);
-    // No sequential dispatch or reuse of chats. All lanes share the same clock origin.
-    const results=await Promise.allSettled(round.lanes.map((lane,i)=>this.solve(job,round,lane,race.entrants[i],start,limit,deadline,signal,account)));
+    // Each lane is independent; v2 excludes local queue and cooldown from its active clock.
+    const results=await Promise.allSettled(round.lanes.map((lane,i)=>{
+     const entrant=race.entrants[i],blocked=unavailable.get(entrant.id);
+     if(blocked){lane.status='error';lane.phase='done';lane.errorCode=blocked;return Promise.resolve();}
+     return this.solve(job,round,lane,entrant,start,limit,deadline,signal,account,pacing);
+    }));
     round.finishedAt=Date.now();this.save(race);
     if(results.some(r=>r.status==='rejected')){race.errorCode??='CUBE_LANE_ERROR';controller.abort()}
     controller.signal.throwIfAborted();
+    for(const lane of round.lanes)if(lane.status==='error'){unavailable.set(lane.participantId,lane.errorCode??'TRANSPORT_ERROR');race.errorCode??=lane.errorCode??'TRANSPORT_ERROR';}
+    if(race.entrants.every(e=>unavailable.has(e.id)||pacing.blocked(e.modelId??e.id,!!e.modelId)))break;
    }
-   race.status='completed';
+   race.status=race.errorCode?'interrupted':'completed';
   }catch(e){race.status=job.stopRequested?'cancelled':'interrupted';if(!job.stopRequested)race.errorCode??=code(e)}
   finally{
    for(const round of race.rounds){
@@ -96,54 +125,149 @@ export class CubeRaces{
    try{this.save(race)}finally{this.job=undefined;job.release()}
   }
  }
- private async solve(job:Job,round:CubeRound,lane:CubeLane,entrant:CubeEntrant,start:number,limit:number,deadline:AbortSignal,signal:AbortSignal,account:string|null|undefined){
-  const {race,controller}=job;const cube=cubeFromBoard(round.initial);
-  let chatId:string|undefined;
-  const time=()=>Math.max(0,performance.now()-start);
+ private async solve(job:Job,round:CubeRound,lane:CubeLane,entrant:CubeEntrant,start:number,limit:number,deadline:AbortSignal,signal:AbortSignal,account:string|null|undefined,pacing:CubePacing){
+  const {race,controller}=job,cube=cubeFromBoard(round.initial),settings=race.settings;
+  const rateKey=entrant.modelId??entrant.id;
+  const modern=!!settings,desktop=!!entrant.modelId;
+  let chatId=randomUUID(),charged=0,invalid=false,consecutiveTimeouts=0,transportRetries=0,feedback:string|undefined;
+  const history:{prompt:string;answer:string}[]=[];
+  const seen=new Set([JSON.stringify(cube.net())]);
+  const remaining=()=>Math.max(0,limit-(modern?charged:performance.now()-start));
+  const phase=(value:CubeLanePhase,until?:number)=>{
+   if(!modern)return;
+   if(lane.phase===value&&lane.retryAt===until)return;
+   lane.phase=value;lane.retryAt=until;this.save(race);
+  };
+  const fail=(errorCode:string)=>{lane.status='error';lane.errorCode=errorCode};
+  const dnf=(errorCode:string)=>{lane.status='dnf';lane.errorCode=errorCode};
   try{
-   let invalid=false;
    while(lane.requests<cubeMaxRequests&&lane.moves.length<cubeMaxMoves){
-    signal.throwIfAborted();if(time()>=limit){lane.status='dnf';lane.errorCode='TIME_LIMIT';return}
-    const id=randomUUID(),prompt=cubePrompt(cube,id,limit-time(),cubeMaxMoves-lane.moves.length,invalid);
-    lane.requests++;
-    let reply:string;
-    if(entrant.modelId){
-     const status=await this.desktop!.checkSession(signal);
-     if(status.current_account_id!==account)throw new ArenaError(409,'DESKTOP_ACCOUNT_CHANGED','Аккаунт изменился во время гонки.');
-     chatId=randomUUID();
-     reply=await this.desktop!.play({chatId,modelId:entrant.modelId,prompt,signal,onChallenge:challenge=>{
-      if(challenge){race.errorCode='DESKTOP_CHALLENGE';controller.abort()}
-     }});
-     const receivedAccount=await this.desktop!.checkSession(signal);
-     if(receivedAccount.current_account_id!==account)throw new ArenaError(409,'DESKTOP_ACCOUNT_CHANGED','Аккаунт изменился во время гонки.');
-     chatId=undefined;
-    }else{
-     reply=await this.apis.play(apiFor(entrant)!,prompt,[],signal,()=>{},limit+1000);
+    signal.throwIfAborted();if(remaining()<=0){dnf('TIME_LIMIT');return}
+    phase('queued');
+    const release=await pacing.acquire(rateKey,desktop,signal,until=>phase(until?'cooldown':'queued',until));
+    const available=remaining();
+    if(available<=0){release();dnf('TIME_LIMIT');return}
+    const started=performance.now(),requestMs=Math.max(1,Math.floor(Math.min(available,settings?settings.requestSeconds*1000:available)));
+    const requestDeadline=AbortSignal.timeout(requestMs),turnSignal=AbortSignal.any([signal,requestDeadline]);
+    let dispatched=false,httpStatus:number|undefined,terminal=false,providerWaiting=false,providerRateRetry=false,reply:string|undefined,error:unknown,elapsed=0;
+    const id=randomUUID(),short=consecutiveTimeouts>0,maxMoves=Math.min(cubeMaxMoves-lane.moves.length,settings?cubeBatchLimit(settings.mode):80,short&&modern?3:80);
+    let prompt='';
+    const buildPrompt=()=>{
+     const spent=performance.now()-started;
+     prompt=settings?cubeFastPrompt(cube,id,available-spent,cubeMaxMoves-lane.moves.length,requestMs-spent,settings.mode,lane.moves,feedback,short):cubePrompt(cube,id,remaining(),cubeMaxMoves-lane.moves.length,invalid);
+     return prompt;
+    };
+    const trace=(event:TraceInput)=>{
+     if(event.kind==='chat_dispatch'){dispatched=true;lane.requests++;phase('dispatching');this.save(race)}
+     else if(event.kind==='http_headers'){httpStatus=event.status;phase('waiting')}
+     else if(event.kind==='desktop_meta')phase('waiting');
+     else if(event.kind==='pacing'||event.kind==='resume_wait'||event.kind==='desktop_retry'&&event.code==='rate_limit'){
+      providerWaiting=true;providerRateRetry||=event.kind==='desktop_retry'&&event.code==='rate_limit';phase('provider_wait');
+     }
+     else if(event.kind==='desktop_retry'&&event.code==='account_switch'){race.errorCode='DESKTOP_ACCOUNT_CHANGED';controller.abort();}
+     else if(event.kind==='first_reasoning'){providerWaiting=false;phase('reasoning');}
+     else if(event.kind==='first_text'){providerWaiting=false;phase('answering');}
+     else if(event.kind==='stream_done'){terminal=true;phase('checking')}
+     else if(event.kind==='stream_error'&&event.code==='rate_limit')terminal=true;
+    };
+    if(modern)lane.activeSince=Date.now();
+    phase('connecting');this.save(race);
+    try{
+     if(desktop){
+      const status=await this.desktop!.checkSession(turnSignal);
+      if(status.current_account_id!==account)throw new ArenaError(409,'DESKTOP_ACCOUNT_CHANGED','Аккаунт изменился во время гонки.');
+      // Same isolated chat throughout the attempt. Every prompt still contains
+      // the authoritative state in case the provider has renewed its context.
+      if(!modern)chatId=randomUUID();
+      reply=await this.desktop!.play({chatId,modelId:entrant.modelId!,prompt:buildPrompt(),preparePrompt:buildPrompt,signal:turnSignal,onTrace:trace,onChallenge:challenge=>{
+       if(challenge){race.errorCode='DESKTOP_CHALLENGE';controller.abort()}
+      }});
+      terminal=true;
+      const receivedAccount=await this.desktop!.checkSession(turnSignal);
+      if(receivedAccount.current_account_id!==account)throw new ArenaError(409,'DESKTOP_ACCOUNT_CHANGED','Аккаунт изменился во время гонки.');
+     }else reply=await this.apis.play(apiFor(entrant)!,buildPrompt(),modern?history.slice(-2):[],turnSignal,trace,requestMs+1000);
+     turnSignal.throwIfAborted();
+    }catch(e){error=e}
+    finally{
+     elapsed=performance.now()-started;charged+=elapsed;
+     if(modern){lane.activeMs=Math.floor(charged);delete lane.activeSince}
+     // A rejected HTTP request or a terminal SSE rate error cannot still be
+     // generating. Otherwise confirm stop before reusing/replacing a chat.
+     if(error&&desktop&&dispatched&&!terminal&&(httpStatus===undefined||httpStatus===200)){
+      phase('stopping');
+      try{await this.desktop!.stop(chatId)}catch{fail('STOP_UNCONFIRMED');race.errorCode='STOP_UNCONFIRMED';controller.abort();}
+     }
+     release();this.save(race);
     }
-    const received=time();signal.throwIfAborted();
-    if(received>=limit){lane.status='dnf';lane.errorCode='TIME_LIMIT';return}
-    const moves=parseCubeReply(reply,id);
+    if(lane.status==='error')return;
+    if(controller.signal.aborted){lane.status='cancelled';return}
+    if(error){
+     const rate=cubeRate(error),errorCode=code(error);
+     if(rate){
+      const retry=pacing.rate(rateKey,rate,(lane.rateRetries??0)+(providerRateRetry?1:0));
+      lane.rateScope=rate.scope;lane.rateUntil=retry.until;lane.lastIssue='DESKTOP_RATE_LIMIT';lane.rateRetries=(lane.rateRetries??0)+1;
+      if(retry.retry&&!deadline.aborted&&remaining()>0&&lane.requests<cubeMaxRequests){
+       // The same account/model must wait. No rapid retry and no substitution.
+       feedback='Previous request was rate-limited; use the current state and return a short batch.';
+       phase('cooldown',retry.until);this.save(race);continue;
+      }
+      fail('DESKTOP_RATE_LIMIT');return;
+     }
+     if(modern&&requestDeadline.aborted&&desktop&&(providerWaiting||providerRateRetry)){
+      // The client has its own pacer/auto-retries. A local timeout while it
+      // is queued or retrying a 429 is not a failed chess-like decision.
+      // Do not start another request for this lane on top of that retry.
+      lane.lastIssue='DESKTOP_PACING_TIMEOUT';lane.rateUntil=pacing.defer(rateKey,'unknown',15000);
+      fail('DESKTOP_PACING_TIMEOUT');return;
+     }
+     if(deadline.aborted||remaining()<=0){dnf('TIME_LIMIT');return}
+     if(requestDeadline.aborted){
+      if(!dispatched){fail('CUBE_CONNECT_TIMEOUT');return}
+      lane.timeouts=(lane.timeouts??0)+1;lane.lastIssue='REQUEST_TIMEOUT';consecutiveTimeouts++;
+      if(!modern||consecutiveTimeouts>=3){dnf('REQUEST_TIMEOUT_LIMIT');return}
+      // Stop was confirmed above. Recover the same state, not a fallback move.
+      chatId=randomUUID();history.length=0;feedback='Last request timed out. Return 1–3 moves immediately, not a full analysis.';this.save(race);continue;
+     }
+     if(modern&&desktop&&(errorCode==='DESKTOP_BUSY'||errorCode==='DESKTOP_CONTEXT')&&transportRetries<1&&lane.requests<cubeMaxRequests){
+      transportRetries++;lane.lastIssue=errorCode;
+      if(errorCode==='DESKTOP_CONTEXT'){chatId=randomUUID();history.length=0;}
+      feedback='Use only the current authoritative position. Return a short batch.';
+      phase('cooldown',pacing.defer(rateKey,'model',2000));this.save(race);continue;
+     }
+     if(errorCode==='DESKTOP_ACCOUNT_CHANGED'||errorCode==='DESKTOP_AUTH'||errorCode==='DESKTOP_MEMORY'||errorCode==='DESKTOP_CHALLENGE'){
+      fail(errorCode);race.errorCode=errorCode;controller.abort();return;
+     }
+     // API 429 lacks reliable retry scope; isolate the participant rather than
+     // hammering the provider. All other transport failures are also isolated.
+     fail(errorCode);return;
+    }
+    if(deadline.aborted||(modern?charged>=limit:performance.now()-start>=limit)){dnf('TIME_LIMIT');return}
+    phase('checking');
+    const moves=reply===undefined?null:modern?parseFastCubeReply(reply,id,maxMoves):parseCubeReply(reply,id);
     if(!moves||moves.length>cubeMaxMoves-lane.moves.length){
-     lane.invalidReplies++;invalid=true;this.save(race);
-     if(lane.invalidReplies>=2){lane.status='dnf';lane.errorCode='INVALID_REPLY';return}
+     lane.invalidReplies++;lane.lastIssue='INVALID_REPLY';invalid=true;feedback='Invalid reply. Use the exact current decision ID and MOVES line; respect the batch limit.';this.save(race);
+     if(lane.invalidReplies>=2){dnf('INVALID_REPLY');return}
      continue;
     }
-    invalid=false;
+    invalid=false;consecutiveTimeouts=0;feedback=undefined;
     for(const move of moves)cube.apply(move);
     lane.moves.push(...moves);lane.board=structuredClone(cube.cubies);lane.progress=cube.progress();
-    if(cube.solved()){
-     lane.status='solved';lane.timeMs=Math.floor(received/10)*10;return;
+    if(modern){
+     const key=JSON.stringify(cube.net());if(seen.has(key))feedback='You returned to an already visited position. Change strategy; do not repeat the same sequence.';
+     seen.add(key);
+     if(!desktop)history.push({prompt,answer:'DECISION_ID: '+id+'\nMOVES: '+moves.join(' ')});
     }
+    if(cube.solved()){lane.status='solved';lane.timeMs=Math.floor((modern?charged:performance.now()-start)/10)*10;return}
     this.save(race);
    }
-   lane.status='dnf';lane.errorCode='MOVE_OR_REQUEST_LIMIT';
+   dnf('MOVE_OR_REQUEST_LIMIT');
   }catch(e){
-   if(chatId){
-    try{await this.desktop!.stop(chatId)}catch{lane.status='error';lane.errorCode='STOP_UNCONFIRMED';race.errorCode=lane.errorCode;controller.abort();return}
-   }
-   if(controller.signal.aborted){lane.status='cancelled';return}
-   if(deadline.aborted||time()>=limit){lane.status='dnf';lane.errorCode='TIME_LIMIT';return}
-   lane.status='error';lane.errorCode=code(e);race.errorCode=lane.errorCode;controller.abort();
-  }finally{this.save(race)}
+   if(controller.signal.aborted)lane.status='cancelled';
+   else if(deadline.aborted||remaining()<=0)dnf('TIME_LIMIT');
+   else {const rate=cubeRate(e);if(rate){lane.rateScope=rate.scope;lane.rateUntil=rate.seconds?Date.now()+rate.seconds*1000:undefined;}fail(code(e));}
+  }finally{
+   if(modern){lane.phase='done';delete lane.activeSince;delete lane.retryAt}
+   this.save(race);
+  }
  }
 }

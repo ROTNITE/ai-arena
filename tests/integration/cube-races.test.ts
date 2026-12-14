@@ -9,7 +9,7 @@ import {ChatApis} from '../../apps/server/src/transport/chat-api.js';
 import {chatProfiles} from '../../packages/shared/src/chat-profiles.js';
 import {cubeScramble,cubeFromMoves,cubeFromBoard,cubeFacelets,type CubeRace,type CubeStanding} from '../../packages/core/src/cube-race.js';
 import {inverse} from '../../packages/core/src/cubic-engine.js';
-import {fakeDesktop,done,decisionId,type Send} from '../fixtures/arena-desktop-mock.js';
+import {fakeDesktop,done,event,decisionId,type Send} from '../fixtures/arena-desktop-mock.js';
 import type {ServerResponse} from 'node:http';
 type View=CubeRace&{standings:CubeStanding[]};
 const solution=(seed:string,round:number)=>cubeScramble(seed,round).toReversed().map(inverse);
@@ -124,3 +124,147 @@ test('shared hard deadline stops unanswered lanes, records DNF and awards no fal
   expect(result.standings.every(s=>s.rank===null&&s.bestMs===null)).toBe(true);
  }finally{await ctx.app.close();await mock.close()}
 },30000);
+
+const fastSettings={difficulty:2,mode:'step',requestSeconds:10,parallel:4,pacingMs:500};
+const fastSolution=(seed:string,round=1)=>cubeScramble(seed,round,2).toReversed().map(inverse);
+const fastReply=(send:Send,moves:string[])=>'DECISION_ID: '+decisionId(send)+'\nMOVES: '+moves.join(' ');
+test('v2: recover model-scoped rate limit while others finish; same attempt chat and no penalty for cooldown',async()=>{
+ const seed='rate-recovery',moves=fastSolution(seed),counts=new Map<string,number>();let rateModel:string|undefined,limitedAt=0,retriedAt=0;
+ const mock=await fakeDesktop((res,send)=>{
+  const n=(counts.get(send.model_id)??0)+1;counts.set(send.model_id,n);rateModel??=send.model_id;
+  if(send.model_id===rateModel&&n===1){limitedAt=Date.now();event(res,{type:'error',code:'rate_limit',message:'That model is rate-limited',wait:1});res.end();return}
+  if(send.model_id===rateModel){retriedAt=Date.now();done(res,send,fastReply(send,moves));return}
+  if(n===1){event(res,{type:'reasoning',text:'fixture analysis'});setTimeout(()=>done(res,send,fastReply(send,moves.slice(0,2))),100);return}
+  done(res,send,fastReply(send,moves.slice(2)));
+ });
+ const ctx=createServer({store:openStore(':memory:'),desktop:new ArenaDesktop(mock.port)});
+ try{
+  const p=await ctx.autoplay.sync(),race=ctx.cubeRaces.create({title:'Rate recovery',participantIds:p.ids.slice(0,3),format:'single',limitSeconds:15,seed,settings:fastSettings});
+  expect(race.rulesVersion).toBe('cubic-race-v2');ctx.cubeRaces.start(race.id);
+  await expect.poll(()=>ctx.cubeRaces.get(race.id).rounds[0]?.lanes.filter(l=>l.status==='solved').length,{timeout:4000}).toBe(2);
+  const waiting=ctx.cubeRaces.get(race.id).rounds[0].lanes.find(l=>l.rateRetries===1)!;
+  expect(waiting).toMatchObject({status:'solving',phase:'cooldown',rateScope:'model'});
+  await expect.poll(()=>ctx.cubeRaces.get(race.id).status,{timeout:10000}).toBe('completed');
+  const result=ctx.cubeRaces.get(race.id);expect(result.rounds[0].lanes.every(l=>l.status==='solved'&&l.moves.length===4&&l.progress===54)).toBe(true);
+  expect(retriedAt-limitedAt).toBeGreaterThanOrEqual(4900);
+  const recovered=result.rounds[0].lanes.find(l=>l.rateRetries===1)!;expect(recovered.activeMs).toBeLessThan(3000);
+  expect(result.standings.every(s=>s.rank!==null)).toBe(true);
+  for(const [id] of counts){const turns=mock.turns.filter(t=>t.model_id===id);expect(turns).toHaveLength(2);expect(turns[0].chat_id).toBe(turns[1].chat_id);expect(turns[0].message).not.toContain(seed);expect(turns[1].message).toContain('LAST_ACCEPTED_MOVES: '+(id===rateModel?'none':moves.slice(0,2).join(' ')))}
+  expect(mock.stops).toHaveLength(0);
+ }finally{await ctx.app.close();await mock.close()}
+},18000);
+test('persistent model rate limit preserves other lanes and respects cooldown across races and server restart',async()=>{
+ const seed='permanent-limit',moves=fastSolution(seed);let blocked:string|undefined;
+ const mock=await fakeDesktop((res,send)=>{
+  blocked??=send.model_id;
+  if(send.model_id===blocked){event(res,{type:'error',code:'rate_limit',message:'That model is rate-limited',wait:120});res.end();return}
+  done(res,send,fastReply(send,moves));
+ });
+ const directory=mkdtempSync(join(tmpdir(),'cube-rate-restart-')),dbPath=join(directory,'arena.sqlite');
+ const ctx=createServer({store:openStore(dbPath),desktop:new ArenaDesktop(mock.port)});
+ try{
+  const p=await ctx.autoplay.sync(),cfg={title:'Permanent',participantIds:p.ids.slice(0,3),format:'single',seed,settings:fastSettings};
+  const race=ctx.cubeRaces.create(cfg);ctx.cubeRaces.start(race.id);
+  await expect.poll(()=>ctx.cubeRaces.get(race.id).status,{timeout:8000}).toBe('interrupted');
+  const result=ctx.cubeRaces.get(race.id);expect(result.errorCode).toBe('DESKTOP_RATE_LIMIT');
+  expect(result.rounds[0].lanes.filter(l=>l.status==='solved')).toHaveLength(2);
+  expect(result.rounds[0].lanes.find(l=>l.status==='error')).toMatchObject({errorCode:'DESKTOP_RATE_LIMIT',rateScope:'model',requests:1});
+  expect(result.standings.every(s=>s.rank===null)).toBe(true);
+  const again=ctx.cubeRaces.create(cfg);ctx.cubeRaces.start(again.id);
+  await expect.poll(()=>ctx.cubeRaces.get(again.id).status,{timeout:8000}).toBe('interrupted');
+  expect(mock.turns.filter(t=>t.model_id===blocked)).toHaveLength(1);
+  expect(ctx.cubeRaces.get(again.id).rounds[0].lanes.filter(l=>l.status==='solved')).toHaveLength(2);
+  await ctx.app.close();
+  const reopened=createServer({store:openStore(dbPath),desktop:new ArenaDesktop(mock.port)});
+  try{
+   const third=reopened.cubeRaces.create(cfg);reopened.cubeRaces.start(third.id);
+   await expect.poll(()=>reopened.cubeRaces.get(third.id).status,{timeout:8000}).toBe('interrupted');
+   expect(mock.turns.filter(t=>t.model_id===blocked)).toHaveLength(1);
+   expect(reopened.cubeRaces.get(third.id).rounds[0].lanes.filter(l=>l.status==='solved')).toHaveLength(2);
+  }finally{await reopened.app.close()}
+ }finally{await ctx.app.close().catch(()=>{});await mock.close();rmSync(directory,{recursive:true,force:true})}
+},24000);
+test('daily account limit blocks queued Desktop requests without probing other models or fake ranks',async()=>{
+ const mock=await fakeDesktop(res=>{event(res,{type:'error',code:'rate_limit',message:'Daily usage limit reached',wait:3600});res.end()});
+ const ctx=createServer({store:openStore(':memory:'),desktop:new ArenaDesktop(mock.port)});
+ try{
+  const p=await ctx.autoplay.sync(),race=ctx.cubeRaces.create({title:'Daily',participantIds:p.ids.slice(0,4),format:'ao5',settings:{...fastSettings,parallel:1}});
+  ctx.cubeRaces.start(race.id);await expect.poll(()=>ctx.cubeRaces.get(race.id).status,{timeout:8000}).toBe('interrupted');
+  const result=ctx.cubeRaces.get(race.id);expect(mock.turns).toHaveLength(1);expect(result.rounds).toHaveLength(1);
+  expect(result.rounds[0].lanes.every(l=>l.status==='error'&&l.errorCode==='DESKTOP_RATE_LIMIT')).toBe(true);
+  expect(result.standings.every(s=>s.rank===null)).toBe(true);
+ }finally{await ctx.app.close();await mock.close()}
+});
+test('per-request timeout stops the old chat, preserves state, then accepts a fast recovery batch',async()=>{
+ const seed='short-deadline',moves=fastSolution(seed);let slow:string|undefined;
+ const counts=new Map<string,number>();
+ const mock=await fakeDesktop((res,send)=>{
+  const n=(counts.get(send.model_id)??0)+1;counts.set(send.model_id,n);slow??=send.model_id;
+  if(send.model_id===slow&&n===1){event(res,{type:'reasoning',text:'fixture slow reasoning'});return}
+  if(send.model_id===slow&&n===2){done(res,send,fastReply(send,moves.slice(0,3)));return}
+  done(res,send,fastReply(send,send.model_id===slow?moves.slice(3):moves));
+ });
+ const ctx=createServer({store:openStore(':memory:'),desktop:new ArenaDesktop(mock.port)});
+ try{
+  const p=await ctx.autoplay.sync(),race=ctx.cubeRaces.create({title:'Timeout recovery',participantIds:p.ids.slice(0,2),format:'single',limitSeconds:15,seed,settings:{...fastSettings,requestSeconds:5}});
+  ctx.cubeRaces.start(race.id);
+  await expect.poll(()=>ctx.cubeRaces.get(race.id).status,{timeout:13000}).toBe('completed');
+  const result=ctx.cubeRaces.get(race.id),lane=result.rounds[0].lanes.find(l=>l.timeouts===1)!;
+  expect(lane).toMatchObject({status:'solved',moves,requests:3,invalidReplies:0});
+  const turns=mock.turns.filter(t=>t.model_id===slow);expect(turns).toHaveLength(3);
+  expect(turns[1].chat_id).not.toBe(turns[0].chat_id);expect(turns[1].chat_id).toBe(turns[2].chat_id);
+  expect(turns[1].message).toContain('Return 1–3 sequential moves now');expect(turns[1].message).toContain('LAST_ACCEPTED_MOVES: none');expect(mock.stops).toHaveLength(1);
+ }finally{await ctx.app.close();await mock.close()}
+},20000);
+test('parallel cap preserves concurrent progress but does not charge the local queue',async()=>{
+ const seed='parallel-cap',moves=fastSolution(seed);let inFlight=0,maximum=0;
+ const mock=await fakeDesktop((res,send)=>{
+  inFlight++;maximum=Math.max(inFlight,maximum);
+  setTimeout(()=>{inFlight--;done(res,send,fastReply(send,moves))},1200);
+ });
+ const ctx=createServer({store:openStore(':memory:'),desktop:new ArenaDesktop(mock.port)});
+ try{
+  const p=await ctx.autoplay.sync(),race=ctx.cubeRaces.create({title:'Parallel',participantIds:p.ids.slice(0,4),format:'single',seed,settings:{...fastSettings,parallel:2}});
+  ctx.cubeRaces.start(race.id);await expect.poll(()=>ctx.cubeRaces.get(race.id).status,{timeout:10000}).toBe('completed');
+  const result=ctx.cubeRaces.get(race.id),round=result.rounds[0];
+  expect(maximum).toBe(2);expect(round.lanes.every(l=>l.status==='solved'&&(l.timeMs??Infinity)<2500)).toBe(true);
+  expect(round.finishedAt!-round.startedAt!).toBeGreaterThan(2400);
+ }finally{await ctx.app.close();await mock.close()}
+},15000);
+
+test('Desktop internal pacing timeout is not treated as model DNF and never stacks a fresh request',async()=>{
+ const seed='desktop-pacing',moves=fastSolution(seed);let slow:string|undefined;
+ const mock=await fakeDesktop((res,send)=>{
+  slow??=send.model_id;
+  if(send.model_id===slow){
+   event(res,{type:'notice',text:"Pacing requests to stay under Arena's rate limits — sending in a few seconds."});
+   event(res,{type:'auto_retry',attempt:1,max:2,code:'rate_limit'});return;
+  }
+  done(res,send,fastReply(send,moves));
+ });
+ const ctx=createServer({store:openStore(':memory:'),desktop:new ArenaDesktop(mock.port)});
+ try{
+  const p=await ctx.autoplay.sync(),race=ctx.cubeRaces.create({title:'Pacing',participantIds:p.ids.slice(0,2),format:'single',limitSeconds:15,seed,settings:{...fastSettings,requestSeconds:5}});
+  ctx.cubeRaces.start(race.id);
+  await expect.poll(()=>ctx.cubeRaces.get(race.id).rounds[0]?.lanes.some(l=>l.phase==='provider_wait'),{timeout:3500}).toBe(true);
+  await expect.poll(()=>ctx.cubeRaces.get(race.id).status,{timeout:12000}).toBe('interrupted');
+  const result=ctx.cubeRaces.get(race.id);
+  expect(result.rounds[0].lanes.find(l=>l.status==='error')).toMatchObject({errorCode:'DESKTOP_PACING_TIMEOUT',requests:1,invalidReplies:0});
+  expect(result.rounds[0].lanes.filter(l=>l.status==='solved')).toHaveLength(1);
+  expect(mock.turns.filter(t=>t.model_id===slow)).toHaveLength(1);expect(mock.stops).toHaveLength(1);
+  expect(result.standings.every(s=>s.rank===null)).toBe(true);
+ }finally{await ctx.app.close();await mock.close()}
+},16000);
+test('HTTP 429 Retry-After is preserved even if the body has a shorter wait',async()=>{
+ const mock=await fakeDesktop();
+ const request:typeof fetch=async(input,init)=>{
+  if(typeof input==='string'&&input.endsWith('/api/chat')){
+   return new Response(JSON.stringify({code:'rate_limit',message:'That model is rate-limited',wait:1}),{status:429,headers:{'content-type':'application/json','retry-after':'120'}});
+  }
+  return fetch(input,init);
+ };
+ try{
+  const desktop=new ArenaDesktop(mock.port,request);
+  await expect(desktop.play({chatId:'http-rate-test',modelId:'fixture',prompt:'test',signal:new AbortController().signal,onChallenge:()=>{}})).rejects.toMatchObject({code:'DESKTOP_RATE_LIMIT',rate:{rateScope:'model',retryAfterSeconds:120}});
+ }finally{await mock.close()}
+});
