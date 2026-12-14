@@ -91,7 +91,7 @@ export class CubeRaces{
   const now=Date.now();
   return race.entrants.flatMap(e=>{
    const cooldown=e.modelId?activeCubeCooldown(this.cooldowns,e.modelId,now):undefined;
-   return cooldown?[{participantId:e.id,...cooldown}]:[];
+   return cooldown?[{participantId:e.id,scope:cooldown.scope,until:cooldown.until}]:[];
   });
  }
  private view(race:CubeRace){

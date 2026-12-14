@@ -2,7 +2,7 @@ import {expect,test} from '@playwright/test';
 import {createServer} from '../../apps/server/src/api.js';
 import {openStore} from '../../apps/server/src/db/store.js';
 import {ArenaDesktop} from '../../apps/server/src/transport/desktop.js';
-import {fakeDesktop,done,decisionId} from '../fixtures/arena-desktop-mock.js';
+import {fakeDesktop,done,event,decisionId} from '../fixtures/arena-desktop-mock.js';
 import {cubeScramble} from '../../packages/core/src/cube-race.js';
 import {inverse} from '../../packages/core/src/cubic-engine.js';
 test('choose the eight Russian draughts levels, play an engine locally and keep board interaction in fullscreen',async({page})=>{
@@ -66,5 +66,31 @@ test('create a three-model cube race from UI, view real CUBIC mesh, ranks, histo
   await page.reload();await expect(page.getByRole('heading',{name:'Итоговый протокол'})).toBeVisible();
   await expect(page.getByRole('slider')).toHaveCount(3);
   await page.getByRole('link',{name:'Все гонки'}).click();await expect(page.locator('.cube-history-list a')).toHaveCount(1);
+ }finally{await page.close();await ctx.app.close();await mock.close()}
+});
+
+test('saved account limit leaves draft intact; availability recheck uses telemetry, then enables normal start',async({page})=>{
+ const seed='browser-cooldown',moves=cubeScramble(seed,1,2).toReversed().map(inverse);
+ let limited=true;
+ const mock=await fakeDesktop((res,send)=>{
+  if(limited){event(res,{type:'error',code:'rate_limit',message:'Arena is rate-limiting this account',wait:1980});res.end();return}
+  done(res,send,'DECISION_ID: '+decisionId(send)+'\nMOVES: '+moves.join(' '));
+ });
+ const ctx=createServer({store:openStore(':memory:'),desktop:new ArenaDesktop(mock.port)});
+ try{
+  const p=await ctx.autoplay.sync(),cfg={title:'Cooldown',participantIds:p.ids.slice(0,2),format:'single',seed,settings:{difficulty:2,mode:'step',parallel:1,pacingMs:500}};
+  const first=ctx.cubeRaces.create(cfg);ctx.cubeRaces.start(first.id);
+  await expect.poll(()=>ctx.cubeRaces.get(first.id).status,{timeout:8000}).toBe('interrupted');
+  const draft=ctx.cubeRaces.create(cfg),address=await ctx.app.listen({port:0,host:'127.0.0.1'});
+  await page.goto(address+'/cube-races/'+draft.id);
+  await expect(page.getByText('Сохранённый лимит Arena Desktop',{exact:true})).toBeVisible();
+  const start=page.getByRole('button',{name:'Запустить гонку'}),check=page.getByRole('button',{name:'Перепроверить доступность Arena Desktop'});
+  await expect(start).toBeDisabled();expect(mock.turns).toHaveLength(1);
+  await check.click();await expect(start).toBeDisabled();expect(mock.turns).toHaveLength(1);
+  const entry={ts:Date.now()/1000,remaining:10,reset:Math.floor(Date.now()/1000)+1800};
+  mock.setUsage({current_account:'test-account',live:{'test-account':{...entry,bucket:'evaluation',modality:'chat'}},buckets:{'test-account':{evaluation:entry}},events:[]});
+  limited=false;await check.click();await expect(start).toBeEnabled();expect(mock.turns).toHaveLength(1);
+  await start.click();await expect(page.getByRole('heading',{name:'Итоговый протокол'})).toBeVisible();
+  expect(mock.turns).toHaveLength(3);await expect(page.locator('.lane-solved')).toHaveCount(2);
  }finally{await page.close();await ctx.app.close();await mock.close()}
 });
