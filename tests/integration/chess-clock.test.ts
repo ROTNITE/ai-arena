@@ -221,7 +221,7 @@ test('schema 5 upgrades in place and retains a legacy game with no free time',()
     old.startChessClock(match.id);now=1000;old.tickChessClocks();old.matchStatus(match.id,false);
     store.db.close();store=openStore(path);
     const recovered=new Arena(store,()=>now);
-    expect(store.get<{user_version:number}>('PRAGMA user_version')?.user_version).toBe(6);
+    expect(store.get<{user_version:number}>('PRAGMA user_version')?.user_version).toBe(7);
     expect(clock(recovered,match.id)).toMatchObject({remainingMs:[179000,180000],delayRemainingMs:0,running:false});
     expect(recovered.match(match.id).session?.revision).toBe(0);
     expect(store.db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
