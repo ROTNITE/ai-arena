@@ -8,7 +8,7 @@ import {inverse} from '../../packages/core/src/cubic-engine.js';
 test('choose the eight Russian draughts levels, play an engine locally and keep board interaction in fullscreen',async({page})=>{
  await page.goto('/play?game=draughts');
  await page.getByRole('button',{name:'Добавить 8 уровней · Шашки'}).click();
- const opponent=page.getByLabel('Соперник');
+ const opponent=page.getByLabel('Соперник',{exact:true});
  await expect(opponent.locator('option')).toHaveCount(9);
  await expect(opponent.locator('option').nth(1)).toContainText('1/8 Новичок');
  await expect(opponent.locator('option').nth(8)).toContainText('8/8 Максимум');

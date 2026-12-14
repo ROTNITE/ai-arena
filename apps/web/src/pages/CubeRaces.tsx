@@ -37,7 +37,7 @@ export function CubeRacesPage(){
   <div className="form-grid">
    <label>Название<input required maxLength={120} value={title} onChange={e=>setTitle(e.target.value)}/></label>
    <label>Участников одновременно<select aria-label="Участников одновременно" value={count} onChange={e=>{const n=Number(e.target.value);setCount(n);setIds(old=>old.slice(0,n))}}>{Array.from({length:maxCubeParticipants-1},(_,i)=>i+2).map(n=><option key={n}>{n}</option>)}</select></label>
-   <label>Формат<select value={format} onChange={e=>setFormat(e.target.value as typeof format)}><option value="ao5">Average of 5 — пять сборок</option><option value="single">Single — одна сборка</option></select></label>
+   <label>Формат<select aria-label="Формат" value={format} onChange={e=>setFormat(e.target.value as typeof format)}><option value="ao5">Average of 5 — пять сборок</option><option value="single">Single — одна сборка</option></select></label>
    <label>Лимит каждой сборки, с<input required type="number" min={15} max={600} step={1} value={limit} onChange={e=>setLimit(Number(e.target.value))}/></label>
    <label>Seed (необязательно)<input value={seed} maxLength={128} onChange={e=>setSeed(e.target.value)} placeholder="Случайный, если пусто"/></label>
    <label>Поиск моделей<input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Имя или ID"/></label>
