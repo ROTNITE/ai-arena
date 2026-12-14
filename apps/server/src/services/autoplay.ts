@@ -42,6 +42,7 @@ const visibleStages = new Set<TraceStage>(['turn_start','status_start','status_r
 export class Autoplay {
   readonly maxConcurrent=2;
   private running = new Map<string,Job>();
+  private stepping=new Map<string,{controller:AbortController;promise:Promise<unknown>}>();
   private states = new Map<string,DesktopRun>();
   private last: DesktopRun | null = null;
   private revision = 0;
@@ -77,7 +78,15 @@ export class Autoplay {
       if(visibleStages.has(event.kind)) this.update(job,{stage:event.kind,stageAt:new Date().toISOString()});
     });
   }
-  owns(matchId: string) { return this.running.has(matchId); }
+  owns(matchId: string) { return this.running.has(matchId)||this.stepping.has(matchId); }
+  async engineStep(key:string){
+    this.assertManual(key);if(this.stepping.size+this.running.size>=this.maxConcurrent)throw new ArenaError(409,'ENGINE_BUSY','Все слоты автоигры заняты.');
+    const turn=this.arena.engineTurn(key),controller=new AbortController();
+    if(turn.clock&&!turn.clock.running)this.arena.startChessClock(key);
+    const promise=runEngineTurn(this.arena,key,controller.signal);this.stepping.set(key,{controller,promise});
+    try{const result=await promise;try{this.onSubmit(turn.decisionId);}catch{/* backup is separate */}return result;}
+    finally{this.stepping.delete(key);}
+  }
   assertManual(matchId: string) {
     if (this.owns(matchId)) throw new ArenaError(409, 'DESKTOP_RUNNING', 'Остановите автоигру перед ручным управлением этим матчем.');
   }
@@ -104,8 +113,8 @@ export class Autoplay {
     }
   }
   start(key:string, options:AutoOptions={}) {
-    if(this.running.has(key)) throw new ArenaError(409,'DESKTOP_RUNNING','Автоигра уже запущена на этом матче.');
-    if(this.running.size >= this.maxConcurrent || this.running.size && !options.parallel)
+    if(this.owns(key)) throw new ArenaError(409,'DESKTOP_RUNNING','Автоигра уже запущена на этом матче.');
+    if(this.running.size+this.stepping.size >= this.maxConcurrent || (this.running.size+this.stepping.size) && !options.parallel)
       throw new ArenaError(409,'DESKTOP_RUNNING','Для второго матча включите параллельный запуск. Одновременно доступны не более двух матчей.');
     const match=this.arena.match(key,false);
     this.checkMatch(match);
@@ -140,6 +149,8 @@ export class Autoplay {
     return job.state;
   }
   async close() {
+    const steps=[...this.stepping.values()];for(const step of steps)step.controller.abort();
+    await Promise.allSettled(steps.map(step=>step.promise));
     const jobs=[...this.running.values()];
     for(const job of jobs) this.stop(job.state.matchId);
     await Promise.allSettled(jobs.map(job=>job.promise));

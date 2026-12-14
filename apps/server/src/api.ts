@@ -205,6 +205,7 @@ export function createServer(options: { store?: Store; logging?: boolean; static
     return desktopTraces.report(id,!!query.download);
   });
   app.post(prefix + '/matches/:id/auto/stop', request => autoplay.stop(key(request)));
+  app.post(prefix+'/matches/:id/engine/turn',request=>autoplay.engineStep(key(request)));
   const manualMatch = (request: { params: unknown }) => {
     const id = key(request);
     autoplay.assertManual(id);
