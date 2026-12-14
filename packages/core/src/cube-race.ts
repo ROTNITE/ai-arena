@@ -2,23 +2,40 @@ import {z} from 'zod';
 import {Cube,scramble,type Cubie,type Face} from './cubic-engine.js';
 import {random} from './random.js';
 export const cubeRulesVersion='cubic-race-v1';
+export const cubeFastRulesVersion='cubic-race-v2';
 export const maxCubeParticipants=8;
+export const cubeDifficulties=[
+ {label:'Новичок',turns:2},{label:'Ученик',turns:4},{label:'Любитель',turns:6},{label:'Продвинутый',turns:8},
+ {label:'Опытный',turns:12},{label:'Эксперт',turns:16},{label:'Мастер',turns:22},{label:'Экстремальный',turns:30},
+] as const;
+export const cubeModes={speedsolve:'Speedsolve — скорость',step:'Step-by-step — короткие серии',fewest:'Fewest Moves — минимум ходов'} as const;
+export const cubeSettingsSchema=z.strictObject({
+ difficulty:z.number().int().min(1).max(8).default(2),
+ mode:z.enum(['speedsolve','step','fewest']).default('step'),
+ requestSeconds:z.number().int().min(5).max(120).default(25),
+ parallel:z.number().int().min(1).max(8).default(4),
+ pacingMs:z.number().int().min(500).max(5000).default(1000),
+});
+export type CubeSettings=z.infer<typeof cubeSettingsSchema>;
+export const cubeBatchLimit=(mode:CubeSettings['mode'])=>mode==='step'?5:mode==='fewest'?80:30;
 export const cubeConfigSchema=z.strictObject({
  title:z.string().trim().min(1).max(120),
  participantIds:z.array(z.string().uuid()).min(2).max(maxCubeParticipants).refine(v=>new Set(v).size===v.length,'Участники должны быть уникальны'),
  format:z.enum(['single','ao5']).default('ao5'),
  limitSeconds:z.number().int().min(15).max(600).default(180),
  seed:z.string().trim().min(1).max(128).optional(),
-});
+ settings:cubeSettingsSchema.optional(),
+}).refine(c=>c.settings?.mode!=='fewest'||c.format==='single',{path:['format'],message:'Fewest Moves использует одну сборку'});
 export type CubeConfig=z.infer<typeof cubeConfigSchema>;
 export const cubeMoveSchema=z.string().regex(/^[RLUDFB](?:'|2)?$/);
 export const cubeActionSchema=z.strictObject({moves:z.array(cubeMoveSchema).min(1).max(80)});
 export const cubeMaxMoves=400;
 export const cubeMaxRequests=24;
-export function cubeScramble(seed:string,round:number):string[]{
+export function cubeScramble(seed:string,round:number,difficulty=7):string[]{
+ const level=cubeDifficulties[difficulty-1];if(!level)throw new Error('Invalid cube difficulty');
  for(let attempt=0;attempt<100;attempt++){
-  const next=random(JSON.stringify([cubeRulesVersion,seed,round,attempt]));
-  const moves=scramble(22,()=>next()/2**32);
+  const next=random(JSON.stringify(difficulty===7?[cubeRulesVersion,seed,round,attempt]:[cubeFastRulesVersion,seed,round,difficulty,attempt]));
+  const moves=scramble(level.turns,()=>next()/2**32);
   if(!cubeFromMoves(moves).solved())return moves;
  }
  throw new Error('Failed to scramble cube');
@@ -42,14 +59,52 @@ export function parseCubeReply(raw:string,id:string):string[]|null{
  if(lines.length!==2||lines[0]!=='DECISION_ID: '+id||!lines[1].startsWith('ACTION: '))return null;
  try{const parsed=cubeActionSchema.safeParse(JSON.parse(lines[1].slice(8)));return parsed.success?parsed.data.moves:null}catch{return null}
 }
+// No concrete example moves: copying the old example produced valid but useless batches.
+export function cubeFastPrompt(cube:Cube,id:string,remainingMs:number,remainingMoves:number,requestMs:number,mode:CubeSettings['mode'],previous:string[],feedback?:string,short=false){
+ const limit=Math.min(remainingMoves,cubeBatchLimit(mode),short?3:80);
+ const target=Math.max(1,Math.min(8,Math.floor(requestMs/3000)));
+ return [
+  'Competitive 3x3 cube. Act NOW. No tools, explanations or hidden long search. Do not wait to find a full solution: return your best legal batch before the deadline.',
+  'OBJECTIVE: '+(mode==='fewest'?'Solve in the fewest total face turns; every applied turn counts.':mode==='step'?'Make useful short progress; plan several consecutive turns together.':'Solve as quickly as possible; return the full solution if immediately known.'),
+  'Clockwise viewed from outside each face: U R F D L B. Apostrophe=counterclockwise; 2=half-turn. Facelets row-major; U top borders B, D top borders F, side top borders U. Letters are center colors.',
+  'FACELETS: '+JSON.stringify(cubeFacelets(cube)),
+  'MATCHING_STICKERS: '+cube.progress()+'/54. LAST_ACCEPTED_MOVES: '+(previous.slice(-12).join(' ')||'none'),
+  ...(feedback?['FEEDBACK: '+feedback]:[]),
+  'REMAINING_MS: '+Math.max(0,Math.floor(remainingMs)),
+  'REQUEST_DEADLINE_MS: '+Math.max(0,Math.floor(requestMs))+'; TARGET_SECONDS: '+target+'; REMAINING_MOVES: '+remainingMoves,
+  'Return 1–'+limit+' sequential moves now. Do not repeat an earlier ineffective sequence. The server will apply your batch and return the new position. Output exactly two lines, no prose:',
+  'DECISION_ID: '+id,
+  'MOVES: <space-separated face turns; replace this placeholder>',
+ ].join('\n');
+}
+export function parseFastCubeReply(raw:string,id:string,maxMoves:number):string[]|null{
+ if(raw.length>32768)return null;
+ let text=raw.trim();
+ const fenced=/^\x60\x60\x60(?:text|json)?[ \t]*\r?\n([\s\S]*?)\r?\n\x60\x60\x60$/i.exec(text);
+ if(fenced)text=fenced[1].trim();
+ const match=/^DECISION_ID:[ \t]+([a-f0-9-]+)[ \t]*\r?\n([\s\S]+)$/i.exec(text);
+ if(!match||match[1]!==id)return null;
+ const body=match[2].trim();
+ let moves:unknown;
+ if(body.startsWith('MOVES:')){
+  const seq=body.slice(6).trim();
+  if(!/^[RLUDFB](?:'|2)?(?:[ \t]+[RLUDFB](?:'|2)?)*$/.test(seq))return null;
+  moves=seq.split(/[ \t]+/);
+ }else if(body.startsWith('ACTION:')){
+  try{const parsed=cubeActionSchema.safeParse(JSON.parse(body.slice(7)));if(!parsed.success)return null;moves=parsed.data.moves}catch{return null}
+ }else return null;
+ const parsed=z.array(cubeMoveSchema).min(1).max(Math.min(80,maxMoves)).safeParse(moves);
+ return parsed.success?parsed.data:null;
+}
+export type CubeLanePhase='queued'|'connecting'|'dispatching'|'waiting'|'reasoning'|'answering'|'checking'|'cooldown'|'stopping'|'done';
 export type CubeLaneStatus='waiting'|'solving'|'solved'|'dnf'|'error'|'cancelled';
-export type CubeLane={participantId:string;status:CubeLaneStatus;board:Cubie[];progress:number;moves:string[];requests:number;invalidReplies:number;timeMs?:number;errorCode?:string};
+export type CubeLane={participantId:string;status:CubeLaneStatus;board:Cubie[];progress:number;moves:string[];requests:number;invalidReplies:number;timeMs?:number;errorCode?:string;phase?:CubeLanePhase;activeMs?:number;activeSince?:number;timeouts?:number;rateRetries?:number;retryAt?:number;rateScope?:string;lastIssue?:string};
 export type CubeRound={index:number;initial:Cubie[];startedAt?:number;finishedAt?:number;lanes:CubeLane[]};
 export type CubeEntrant={id:string;displayName:string;modelId?:string;profileId?:string;color?:string};
 export type CubeRaceStatus='draft'|'preparing'|'running'|'completed'|'cancelled'|'interrupted';
-export type CubeRace={id:string;title:string;format:CubeConfig['format'];limitSeconds:number;seed?:string;seedHash:string;status:CubeRaceStatus;createdAt:number;rulesVersion:string;entrants:CubeEntrant[];rounds:CubeRound[];errorCode?:string};
-export type CubeStanding={participantId:string;solved:number;bestMs:number|null;averageMs:number|null;complete:boolean;rank:number|null};
-export function cubeStandings(race:Pick<CubeRace,'format'|'entrants'|'rounds'|'status'>):CubeStanding[]{
+export type CubeRace={id:string;title:string;format:CubeConfig['format'];limitSeconds:number;seed?:string;seedHash:string;status:CubeRaceStatus;createdAt:number;rulesVersion:string;entrants:CubeEntrant[];rounds:CubeRound[];errorCode?:string;settings?:CubeSettings};
+export type CubeStanding={participantId:string;solved:number;bestMs:number|null;averageMs:number|null;complete:boolean;rank:number|null;bestMoves?:number|null};
+export function cubeStandings(race:Pick<CubeRace,'format'|'entrants'|'rounds'|'status'|'settings'>):CubeStanding[]{
  const count=race.format==='ao5'?5:1;
  const rows=race.entrants.map(p=>{
   const attempts=race.rounds.map(r=>r.lanes.find(l=>l.participantId===p.id));
@@ -57,10 +112,12 @@ export function cubeStandings(race:Pick<CubeRace,'format'|'entrants'|'rounds'|'s
   const complete=attempts.length===count&&attempts.every(l=>l?.status==='solved'||l?.status==='dnf');
   // One DNF is discarded as the worst. At least four valid solves for an Ao5.
   const averageMs=race.format==='ao5'&&complete&&times.length>=4?Math.round(times.slice(1,4).reduce((a,b)=>a+b,0)/30)*10:null;
-  return {participantId:p.id,solved:times.length,bestMs:times[0]??null,averageMs,complete,rank:null} as CubeStanding;
+  const bestMoves=race.settings?.mode==='fewest'?attempts.filter(l=>l?.status==='solved').map(l=>l!.moves.length).sort((a,b)=>a-b)[0]??null:undefined;
+  return {participantId:p.id,solved:times.length,bestMs:times[0]??null,averageMs,complete,rank:null,...(bestMoves!==undefined?{bestMoves}:{})} as CubeStanding;
  });
- const metric=(x:CubeStanding)=>race.format==='ao5'?x.averageMs:x.bestMs;
+ const fewest=race.settings?.mode==='fewest';
+ const metric=(x:CubeStanding)=>fewest?x.bestMoves??null:race.format==='ao5'?x.averageMs:x.bestMs;
  rows.sort((a,b)=>(metric(a)??Infinity)-(metric(b)??Infinity)||(a.bestMs??Infinity)-(b.bestMs??Infinity)||a.participantId.localeCompare(b.participantId));
- if(race.status==='completed')for(let i=0;i<rows.length;i++){const row=rows[i],prev=rows[i-1];if(!row.complete||metric(row)===null)continue;row.rank=prev&&metric(prev)===metric(row)&&prev.bestMs===row.bestMs?prev.rank:i+1;}
+ if(race.status==='completed')for(let i=0;i<rows.length;i++){const row=rows[i],prev=rows[i-1];if(!row.complete||metric(row)===null)continue;row.rank=prev&&metric(prev)===metric(row)&&(fewest||prev.bestMs===row.bestMs)?prev.rank:i+1;}
  return rows;
 }
