@@ -76,8 +76,8 @@ cleanup are excluded. This is a v2 timing discipline, not directly comparable to
 Each lane has a 5–120 s configurable request cap; after a confirmed stop, retry with a 1–3-turn prompt.
 Three consecutive generation deadlines or exhaustion of active time produce DNF.
 Rate limits are not model failures: honor provider Retry-After, use conservative bounded backoff
-when absent, no automatic retry for a daily limit, and at most two retries per participant.
-Cooldowns are retained between races in the running server (a restart does not reconstruct them). Model-scoped limits do not block unrelated models; account/modality/unknown scopes pace Desktop
+when absent, no automatic retry for a daily limit, and at most two retries per participant (at most one additional retry when Desktop has already retried a 429 internally).
+Cooldowns are retained between races and restored from unexpired persisted lane diagnostics after a server restart; legacy exports without retry metadata cannot establish a reset time. Model-scoped limits do not block unrelated models; account/modality/unknown scopes pace Desktop
 dispatch globally. Other in-flight lanes may finish. A persistent transport error excludes that lane
 from subsequent attempts; the race retains all available results and does not award final ranks.
 The scheduler cannot remove provider-side quotas, internal queues or verify real-world reasoning speed.

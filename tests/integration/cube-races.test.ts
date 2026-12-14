@@ -153,14 +153,15 @@ test('v2: recover model-scoped rate limit while others finish; same attempt chat
   expect(mock.stops).toHaveLength(0);
  }finally{await ctx.app.close();await mock.close()}
 },18000);
-test('persistent model rate limit preserves other lanes and respects cooldown across a new race',async()=>{
+test('persistent model rate limit preserves other lanes and respects cooldown across races and server restart',async()=>{
  const seed='permanent-limit',moves=fastSolution(seed);let blocked:string|undefined;
  const mock=await fakeDesktop((res,send)=>{
   blocked??=send.model_id;
   if(send.model_id===blocked){event(res,{type:'error',code:'rate_limit',message:'That model is rate-limited',wait:120});res.end();return}
   done(res,send,fastReply(send,moves));
  });
- const ctx=createServer({store:openStore(':memory:'),desktop:new ArenaDesktop(mock.port)});
+ const directory=mkdtempSync(join(tmpdir(),'cube-rate-restart-')),dbPath=join(directory,'arena.sqlite');
+ const ctx=createServer({store:openStore(dbPath),desktop:new ArenaDesktop(mock.port)});
  try{
   const p=await ctx.autoplay.sync(),cfg={title:'Permanent',participantIds:p.ids.slice(0,3),format:'single',seed,settings:fastSettings};
   const race=ctx.cubeRaces.create(cfg);ctx.cubeRaces.start(race.id);
@@ -173,8 +174,16 @@ test('persistent model rate limit preserves other lanes and respects cooldown ac
   await expect.poll(()=>ctx.cubeRaces.get(again.id).status,{timeout:8000}).toBe('interrupted');
   expect(mock.turns.filter(t=>t.model_id===blocked)).toHaveLength(1);
   expect(ctx.cubeRaces.get(again.id).rounds[0].lanes.filter(l=>l.status==='solved')).toHaveLength(2);
- }finally{await ctx.app.close();await mock.close()}
-},18000);
+  await ctx.app.close();
+  const reopened=createServer({store:openStore(dbPath),desktop:new ArenaDesktop(mock.port)});
+  try{
+   const third=reopened.cubeRaces.create(cfg);reopened.cubeRaces.start(third.id);
+   await expect.poll(()=>reopened.cubeRaces.get(third.id).status,{timeout:8000}).toBe('interrupted');
+   expect(mock.turns.filter(t=>t.model_id===blocked)).toHaveLength(1);
+   expect(reopened.cubeRaces.get(third.id).rounds[0].lanes.filter(l=>l.status==='solved')).toHaveLength(2);
+  }finally{await reopened.app.close()}
+ }finally{await ctx.app.close().catch(()=>{});await mock.close();rmSync(directory,{recursive:true,force:true})}
+},24000);
 test('daily account limit blocks queued Desktop requests without probing other models or fake ranks',async()=>{
  const mock=await fakeDesktop(res=>{event(res,{type:'error',code:'rate_limit',message:'Daily usage limit reached',wait:3600});res.end()});
  const ctx=createServer({store:openStore(':memory:'),desktop:new ArenaDesktop(mock.port)});

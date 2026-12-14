@@ -2,7 +2,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {ArenaError,type Arena} from './arena.js';
 import type {Store} from '../db/store.js';
 import type {ArenaDesktop} from '../transport/desktop.js';
-import {CubePacing,cubeRate,createCubeCooldowns} from './cube-pacing.js';
+import {CubePacing,cubeRate,createCubeCooldowns,rememberCubeCooldown,cubeRateScope} from './cube-pacing.js';
 import type {TraceInput} from '../../../../packages/shared/src/desktop-trace.js';
 import type {ChatApis} from '../transport/chat-api.js';
 import {apiProfile} from '../../../../packages/shared/src/chat-profiles.js';
@@ -19,6 +19,23 @@ export class CubeRaces{
  private readonly supported:boolean;
  constructor(private readonly store:Store,private readonly arena:Arena,private readonly desktop:ArenaDesktop|undefined,private readonly apis:ChatApis,private readonly reserve:()=>()=>void){
   this.supported=Number(store.db.prepare('PRAGMA user_version').get()?.user_version)>=7;
+  if(this.supported){
+   const now=Date.now();
+   // Persisted diagnostics already contain the provider's earliest retry
+   // time. Restore only live cooldowns, without loading full cube snapshots.
+   const saved=store.all<{modelId:string;scope:unknown;until:number}>(`
+    SELECT json_extract(e.value,'$.modelId') AS modelId,
+           json_extract(l.value,'$.rateScope') AS scope,
+           json_extract(l.value,'$.rateUntil') AS until
+    FROM cube_races c, json_each(c.payload,'$.rounds') r,
+         json_each(r.value,'$.lanes') l, json_each(c.payload,'$.entrants') e
+    WHERE c.created_at>=? AND json_type(l.value,'$.rateUntil')='integer'
+      AND json_extract(l.value,'$.rateUntil')>?
+      AND json_type(e.value,'$.modelId')='text'
+      AND json_extract(e.value,'$.id')=json_extract(l.value,'$.participantId')
+   `,now-7*86400000,now);
+   for(const entry of saved)rememberCubeCooldown(this.cooldowns,entry.modelId,cubeRateScope(entry.scope),entry.until);
+  }
   if(this.supported)for(const row of store.all<{payload:string}>("SELECT payload FROM cube_races WHERE status IN ('running','preparing')")){
    const race=JSON.parse(row.payload) as CubeRace;race.status='interrupted';race.errorCode='SERVER_RESTART';
    for(const round of race.rounds){for(const lane of round.lanes)if(lane.status==='solving'||lane.status==='waiting'){lane.status='cancelled';lane.phase='done';delete lane.activeSince;delete lane.retryAt;}if(round.startedAt&&!round.finishedAt)round.finishedAt=Date.now();}
@@ -187,7 +204,7 @@ export class CubeRaces{
     if(error){
      const rate=cubeRate(error),errorCode=code(error);
      if(rate){
-      const retry=pacing.rate(rateKey,rate,lane.rateRetries??0);
+      const retry=pacing.rate(rateKey,rate,(lane.rateRetries??0)+(providerRateRetry?1:0));
       lane.rateScope=rate.scope;lane.rateUntil=retry.until;lane.lastIssue='DESKTOP_RATE_LIMIT';lane.rateRetries=(lane.rateRetries??0)+1;
       if(retry.retry&&!deadline.aborted&&remaining()>0&&lane.requests<cubeMaxRequests){
        // The same account/model must wait. No rapid retry and no substitution.

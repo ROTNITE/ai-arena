@@ -71,8 +71,8 @@ export function isGenerationError(text: unknown): boolean {
 }
 const generationError = () => new DesktopError('DESKTOP_GENERATION', 'Модель не сгенерировала ответ. Ход и число попыток не изменились.');
 function rateNotice(details:Record<string,unknown>={}) {
-  const message=typeof details.message==='string'?details.message.slice(0,600):'';
-  const rateScope=/daily (?:usage|spend) limit/i.test(message)?'daily'
+  const message=(typeof details.message==='string'?details.message:typeof details.error==='string'?details.error:'').slice(0,600);
+  const rateScope=/daily(?: (?:usage|spend|request|credit))? (?:limit|quota)/i.test(message)?'daily'
     :/that model is rate-limited/i.test(message)?'model'
     :/the (?:text|image|video|code|web search) rate limit/i.test(message)?'modality'
     :/rate-limiting this account/i.test(message)?'account':'unknown';

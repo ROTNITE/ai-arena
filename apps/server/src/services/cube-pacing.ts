@@ -10,6 +10,15 @@ export function cubeRate(error:unknown):CubeRate|undefined{
 }
 export type CubeCooldowns={nextDesktop:number;global?:Cooldown;models:Map<string,Cooldown>};
 export const createCubeCooldowns=():CubeCooldowns=>({nextDesktop:0,models:new Map()});
+export function rememberCubeCooldown(state:CubeCooldowns,id:string,scope:CubeRateScope,until:number){
+ if(!Number.isSafeInteger(until)||until<=Date.now())return;
+ if(scope==='model'){
+  if((state.models.get(id)?.until??0)<until)state.models.set(id,{until,scope});
+ }else if((state.global?.until??0)<until)state.global={until,scope};
+}
+export function cubeRateScope(value:unknown):CubeRateScope{
+ return value==='daily'||value==='model'||value==='modality'||value==='account'?value:'unknown';
+}
 // Race-local dispatch gate with process-wide provider cooldowns. One in-flight
 // request per contestant, FIFO among eligible requests. No account switching.
 export class CubePacing{
@@ -27,8 +36,7 @@ export class CubePacing{
  private readyAt(id:string,desktop:boolean){return desktop?Math.max(this.cooldowns.nextDesktop,this.cooldown(id)?.until??0):0}
  defer(id:string,scope:CubeRateScope,ms:number){
   const until=Date.now()+ms;
-  if(scope==='model'){if((this.cooldowns.models.get(id)?.until??0)<until)this.cooldowns.models.set(id,{until,scope});}
-  else if((this.cooldowns.global?.until??0)<until)this.cooldowns.global={until,scope};
+  rememberCubeCooldown(this.cooldowns,id,scope,until);
   return Math.max(until,this.cooldown(id)?.until??0);
  }
  rate(id:string,rate:CubeRate,retries:number){
@@ -37,12 +45,8 @@ export class CubePacing{
   // automatically; retain a conservative one-minute process cooldown.
   const seconds=Math.max(5,rate.seconds??(rate.scope==='daily'?60:10*2**Math.min(retries,2)));
   const until=now+seconds*1000;
-  if(global){
-   if((this.cooldowns.global?.until??0)<=now)this.globalWindows++;
-   if((this.cooldowns.global?.until??0)<until)this.cooldowns.global={until,scope:rate.scope};
-  }else{
-   if((this.cooldowns.models.get(id)?.until??0)<until)this.cooldowns.models.set(id,{until,scope:rate.scope});
-  }
+  if(global&&(this.cooldowns.global?.until??0)<=now)this.globalWindows++;
+  rememberCubeCooldown(this.cooldowns,id,rate.scope,until);
   const retry=rate.scope!=='daily'&&seconds<=30&&retries<2&&(!global||this.globalWindows<=2)&&!this.blockedGlobal&&!this.blockedModels.has(id);
   if(!retry){if(global)this.blockedGlobal=true;else this.blockedModels.add(id)}
   return {retry,until:Math.max(until,this.cooldown(id)?.until??0)};
