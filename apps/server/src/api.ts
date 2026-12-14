@@ -15,6 +15,7 @@ import { EvaluationController } from './analysis/controller.js';
 import { stockfishLimits } from './analysis/stockfish.js';
 import type { PositionEvaluation } from '../../../packages/shared/src/evaluation.js';
 import { Autoplay } from './services/autoplay.js';
+import { CubeRaces } from './services/cube-races.js';
 import { DesktopTraces } from './services/desktop-trace.js';
 import { ChatApis } from './transport/chat-api.js';
 import { chatProfiles } from '../../../packages/shared/src/chat-profiles.js';
@@ -52,14 +53,16 @@ export function createServer(options: { store?: Store; logging?: boolean; static
       app.log.warn('Desktop diagnostic checkpoint could not be saved');
     }
   });
+  const chatApis=options.chatApis??new ChatApis();
   const autoplay = new Autoplay(arena, desktop, decision => { void autoBackup(decision).catch(err => {
     app.log.warn({ name: err instanceof Error ? err.name : 'unknown' }, 'Automatic backup failed');
-  }); },desktopTraces.save,options.chatApis);
+  }); },desktopTraces.save,chatApis);
+  const cubeRaces=new CubeRaces(store,arena,desktop,chatApis,()=>autoplay.reserveExternal());
   const streamClosers = new Set<() => void>();
   app.addHook('preClose', async () => { for (const close of streamClosers) close(); await evaluation.close(); });
   const chessWatch=setInterval(()=>{try{arena.tickChessClocks();}catch(err){app.log.error({name:err instanceof Error?err.name:'unknown'},'Chess clock watchdog failed');}},250);
   chessWatch.unref();
-  app.addHook('onClose', async () => { clearInterval(chessWatch); await autoplay.close(); arena.freezeChessClocks(); await exports.close(); store.db.close(); });
+  app.addHook('onClose', async () => { clearInterval(chessWatch); await cubeRaces.close(); await autoplay.close(); arena.freezeChessClocks(); await exports.close(); store.db.close(); });
   app.addHook('onRequest', async (request, reply) => {
     if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(request.host || 'localhost')) throw new ArenaError(403, 'HOST', 'Запрос разрешён только с локального адреса.');
     const origin = request.headers.origin;
@@ -106,6 +109,9 @@ export function createServer(options: { store?: Store; logging?: boolean; static
   app.get(prefix + '/desktop', desktopState);
   app.get(prefix + '/chat-profiles', () => ({profiles:chatProfiles.map(({id,provider,channel,model,effort,platform,chatUrl})=>({id,provider,channel,model,effort,platform,chatUrl})),
     configuredApi:autoplay.apiProviders()}));
+  app.post(prefix+'/participants/engines',request=>{
+    const {ids}=z.strictObject({ids:z.array(z.string().max(80)).min(1).max(16)}).parse(request.body);return arena.importEngines(ids);
+  });
   app.post(prefix + '/participants/chat-profiles',request=>{
     const {ids}=z.strictObject({ids:z.array(z.string().min(1).max(160)).min(1).max(32)}).parse(request.body);
     return arena.importChatProfiles(ids);
@@ -202,6 +208,12 @@ export function createServer(options: { store?: Store; logging?: boolean; static
     return desktopTraces.report(id,!!query.download);
   });
   app.post(prefix + '/matches/:id/auto/stop', request => autoplay.stop(key(request)));
+  app.post(prefix+'/matches/:id/engine/turn',request=>autoplay.engineStep(key(request)));
+  app.get(prefix+'/cube-races',()=>cubeRaces.list());
+  app.post(prefix+'/cube-races',(request,reply)=>reply.code(201).send(cubeRaces.create(request.body)));
+  app.get(prefix+'/cube-races/:id',request=>cubeRaces.get(key(request)));
+  app.post(prefix+'/cube-races/:id/start',(request,reply)=>{const body=z.strictObject({apiConsent:z.boolean().optional()}).parse(request.body??{});return reply.code(202).send(cubeRaces.start(key(request),body.apiConsent))});
+  app.post(prefix+'/cube-races/:id/stop',request=>cubeRaces.stop(key(request)));
   const manualMatch = (request: { params: unknown }) => {
     const id = key(request);
     autoplay.assertManual(id);
@@ -354,5 +366,5 @@ export function createServer(options: { store?: Store; logging?: boolean; static
       return reply.code(404).send({ code: 'NOT_FOUND', message: 'Маршрут не найден.', requestId: request.id });
     });
   }
-  return { app, arena, autoplay };
+  return { app, arena, autoplay, cubeRaces };
 }

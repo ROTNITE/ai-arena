@@ -1,4 +1,5 @@
 import type { Effort } from './effort.js';
+import { engineProfile } from './engine-profiles.js';
 
 export type ChatProvider = 'openai' | 'zai' | 'deepseek';
 export type ChatChannel = 'web' | 'api';
@@ -42,5 +43,5 @@ export const apiProfile = (person?:{chatProfileId?:string}) => {
   const profile=chatProfile(person?.chatProfileId);
   return profile?.channel==='api'?profile:undefined;
 };
-export const automaticProfile = (person:{chatProfileId?:string;desktopModelId?:string}) => !!person.desktopModelId || !!apiProfile(person);
+export const automaticProfile = (person:{chatProfileId?:string;desktopModelId?:string;engineId?:string}) => !!person.desktopModelId || !!apiProfile(person)||!!engineProfile(person);
 export const effortKey=(effort:Effort)=>JSON.stringify([effort.level,effort.custom??null]);

@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
+import { engineProfile } from '../../../../packages/shared/src/engine-profiles.js';
+import { runEngineTurn } from './engine-player.js';
 import { apiProfile, effortKey, type ChatProfile } from '../../../../packages/shared/src/chat-profiles.js';
 import { ChatApis } from '../transport/chat-api.js';
 import { automaticTurnLimit } from '../../../../packages/core/src/chess-clock.js';
@@ -40,13 +42,20 @@ const visibleStages = new Set<TraceStage>(['turn_start','status_start','status_r
 export class Autoplay {
   readonly maxConcurrent=2;
   private running = new Map<string,Job>();
+  private externalReserved=false;
+  reserveExternal(){
+    if(this.externalReserved||this.running.size||this.stepping.size)throw new ArenaError(409,'AUTO_BUSY','Сначала завершите или остановите текущие автоигры.');
+    this.externalReserved=true;let released=false;
+    return ()=>{if(!released){released=true;this.externalReserved=false;}};
+  }
+  private stepping=new Map<string,{controller:AbortController;promise:Promise<unknown>}>();
   private states = new Map<string,DesktopRun>();
   private last: DesktopRun | null = null;
   private revision = 0;
   private readonly listeners = new Set<(state: DesktopRun | null) => void>();
   constructor(private readonly arena: Arena, private readonly desktop: Client | undefined,
     private readonly onSubmit: (decisionId: string) => void = () => {}, private readonly saveTrace: (trace:DesktopTrace)=>void=()=>{}, private readonly apis=new ChatApis()) {}
-  get enabled() { return this.desktopEnabled||this.apis.configured().length>0; }
+  get enabled() { return this.desktopEnabled||this.apis.configured().length>0||this.arena.participants().some(p=>p.active&&p.engineId); }
   get desktopEnabled() { return Boolean(this.desktop); }
   apiProviders() {return this.apis.configured();}
   status(matchId?:string) { return matchId?this.states.get(matchId)??null:this.last; }
@@ -75,13 +84,21 @@ export class Autoplay {
       if(visibleStages.has(event.kind)) this.update(job,{stage:event.kind,stageAt:new Date().toISOString()});
     });
   }
-  owns(matchId: string) { return this.running.has(matchId); }
+  owns(matchId: string) { return this.running.has(matchId)||this.stepping.has(matchId); }
+  async engineStep(key:string){
+    this.assertManual(key);if(this.externalReserved||this.stepping.size+this.running.size>=this.maxConcurrent)throw new ArenaError(409,'ENGINE_BUSY','Все слоты автоигры заняты.');
+    const turn=this.arena.engineTurn(key),controller=new AbortController();
+    if(turn.clock&&!turn.clock.running)this.arena.startChessClock(key);
+    const promise=runEngineTurn(this.arena,key,controller.signal);this.stepping.set(key,{controller,promise});
+    try{const result=await promise;try{this.onSubmit(turn.decisionId);}catch{/* backup is separate */}return result;}
+    finally{this.stepping.delete(key);}
+  }
   assertManual(matchId: string) {
     if (this.owns(matchId)) throw new ArenaError(409, 'DESKTOP_RUNNING', 'Остановите автоигру перед ручным управлением этим матчем.');
   }
   private client() { if (!this.desktop) throw notEnabled(); return this.desktop; }
   async sync() {
-    if (this.running.size) throw new ArenaError(409, 'DESKTOP_RUNNING', 'Сначала остановите автоигры.');
+    if (this.externalReserved || this.running.size || this.stepping.size) throw new ArenaError(409, 'DESKTOP_RUNNING', 'Сначала остановите автоигры.');
     const client = this.client();
     await client.checkSession();
     return this.arena.importDesktopModels(await client.catalogue(undefined, true));
@@ -94,7 +111,7 @@ export class Autoplay {
     if (!allowed.has(match.status) || match.tournament.status !== 'ACTIVE' || match.session?.status === 'QUARANTINED' || match.incidentPending) {
       throw new ArenaError(409, 'DESKTOP_MATCH', 'Автоигра доступна только в активном турнире, в незавершённом матче без инцидента.');
     }
-    if (match.participants.length !== 2 || match.participants.some(person => person.participantType !== 'human' && !person.desktopModelId && !apiProfile(person))) {
+    if (match.participants.length !== 2 || match.participants.some(person => person.participantType !== 'human' && !person.desktopModelId && !apiProfile(person) && !engineProfile(person))) {
       throw new ArenaError(422, 'AUTO_MODELS', 'Для автоигры каждый ИИ должен иметь профиль API или Arena Desktop. Веб-профили используют ручной ввод.');
     }
     if (match.tournament.fairness.timingMode === 'ON') {
@@ -102,8 +119,9 @@ export class Autoplay {
     }
   }
   start(key:string, options:AutoOptions={}) {
-    if(this.running.has(key)) throw new ArenaError(409,'DESKTOP_RUNNING','Автоигра уже запущена на этом матче.');
-    if(this.running.size >= this.maxConcurrent || this.running.size && !options.parallel)
+    if(this.externalReserved)throw new ArenaError(409,'CUBE_RACE_RUNNING','Сначала завершите гонку кубиков.');
+    if(this.owns(key)) throw new ArenaError(409,'DESKTOP_RUNNING','Автоигра уже запущена на этом матче.');
+    if(this.running.size+this.stepping.size >= this.maxConcurrent || (this.running.size+this.stepping.size) && !options.parallel)
       throw new ArenaError(409,'DESKTOP_RUNNING','Для второго матча включите параллельный запуск. Одновременно доступны не более двух матчей.');
     const match=this.arena.match(key,false);
     this.checkMatch(match);
@@ -126,6 +144,7 @@ export class Autoplay {
     return job.state;
   }
   stop(key:string) {
+    this.stepping.get(key)?.controller.abort();
     const job=this.running.get(key);
     if(!job) return this.status(key);
     if(!job.controller.signal.aborted) {
@@ -138,6 +157,8 @@ export class Autoplay {
     return job.state;
   }
   async close() {
+    const steps=[...this.stepping.values()];for(const step of steps)step.controller.abort();
+    await Promise.allSettled(steps.map(step=>step.promise));
     const jobs=[...this.running.values()];
     for(const job of jobs) this.stop(job.state.matchId);
     await Promise.allSettled(jobs.map(job=>job.promise));
@@ -261,6 +282,13 @@ export class Autoplay {
         const turnSignal=turnController?AbortSignal.any([signal,turnController.signal]):signal;
         try {
         const signal=turnSignal;
+        if(engineProfile(player)){
+          this.update(job,{phase:'thinking',model:player.displayName,message:undefined,revision:decision.revision});
+          await runEngineTurn(this.arena,key,signal);
+          try{this.onSubmit(decision.id);}catch{/* backup is separate */}
+          match=this.arena.match(key,false);this.update(job,{boardTick:job.state.boardTick+1});
+          await wait(150,undefined,{signal});continue;
+        }
         const profile=apiProfile(player);
         if(profile) {
           if(!player.effort||effortKey(player.effort)!==effortKey(profile.effort))

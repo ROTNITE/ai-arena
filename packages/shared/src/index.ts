@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { gameIds } from '../../core/src/registry.js';
 import { fairnessSchema } from '../../protocol/src/index.js';
 import { effortLabels } from './effort.js';
+import { engineProfiles } from './engine-profiles.js';
 export { autoEffort, type Effort } from './effort.js';
 
 const trimmed = (max: number) => z.string().trim().min(1).max(max);
@@ -14,6 +15,7 @@ export const participantSchema = z.strictObject({
   desktopModelId: z.string().trim().min(1).max(200).optional(),
   desktopEffort: effortSchema.optional(),
   chatProfileId: z.string().trim().min(1).max(160).optional(),
+  engineId: z.string().refine(id=>engineProfiles.some(p=>p.id===id),'Неизвестный игровой движок').optional(),
   platform: z.string().trim().max(120).default(''),
   modelFamily: z.string().trim().max(120).default(''),
   participantType: z.enum(['fixed_model', 'router', 'dynamic', 'human']).default('fixed_model'),
@@ -32,7 +34,7 @@ export const participantSchema = z.strictObject({
   color: z.string().regex(/^#[0-9a-f]{6}$/i).default('#7c5cff'),
   avatar: z.union([z.literal(''), z.string().regex(/^[a-f0-9]{64}\.(png|jpg|webp|svg)$/)]).default(''),
   notes: z.string().max(2000).default(''), active: z.boolean().default(true),
-}).refine(row => row.participantType !== 'fixed_model' || row.model.length > 0, { path: ['model'], message: 'Укажите идентификатор модели' });
+}).refine(row => row.participantType !== 'fixed_model' || row.model.length > 0, { path: ['model'], message: 'Укажите идентификатор модели' }).refine(row=>!row.engineId||(row.participantType==='fixed_model'&&!row.desktopModelId&&!row.chatProfileId&&!row.chatUrl),{path:['engineId'],message:'Локальный движок не использует внешний чат'});
 export type ParticipantInput = z.input<typeof participantSchema>;
 export type Participant = z.output<typeof participantSchema> & { id: string; demo?: boolean; predefined?: boolean; createdAt?: string; updatedAt?: string };
 export const tournamentSchema = z.strictObject({

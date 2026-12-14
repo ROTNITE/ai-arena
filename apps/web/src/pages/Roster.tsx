@@ -68,10 +68,10 @@ export function RosterPicker({ people, registered = [], roster, official, change
       const label = fixed ? [person.displayName,person.platform,formatEffort(fixed)].filter(Boolean).join(' · ') : person.displayName;
       return <div className="panel roster-row" key={person.id}>
         <span>#{index + 1}</span><Avatar person={person} small/><strong>{person.displayName}{person.chatProfileId&&<small> · {person.platform}</small>}</strong>
-        <label>Effort<select aria-label={'Effort для ' + label} disabled={!!fixed}
+        {person.engineId?<small>Фиксированный уровень движка</small>:<label>Effort<select aria-label={'Effort для ' + label} disabled={!!fixed}
           title={fixed ? 'Задан выбранным профилем. Другой Effort выбирается в списке моделей.' : undefined}
           value={value.level} onChange={event => effort(person.id, { level: event.target.value as Effort['level'] })}>
-          {Object.entries(effortLabels).map(([key, name]) => <option key={key} value={key}>{name}</option>)}</select></label>
+          {Object.entries(effortLabels).map(([key, name]) => <option key={key} value={key}>{name}</option>)}</select></label>}
         {value.level === 'custom' && <label>Свой Effort<input required maxLength={100} value={value.custom ?? ''}
           onChange={event => effort(person.id, { level: 'custom', custom: event.target.value })}/></label>}
         <div className="button-row">

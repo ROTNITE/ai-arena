@@ -120,11 +120,11 @@ export class ChatApis {
     if(/^sk-bridge-/i.test(key)) throw bad('KEY','Для официального API нужен ключ разработчика. Ключ Cookie Bridge не подходит.');
     return key;
   }
-  async play(profile:ChatProfile,prompt:string,history:readonly Exchange[],signal:AbortSignal,trace:Trace) {
+  async play(profile:ChatProfile,prompt:string,history:readonly Exchange[],signal:AbortSignal,trace:Trace,maxWaitMs=550000) {
     const key=this.verify(profile);
     const body=JSON.stringify(chatRequest(profile,prompt,history));
     if(Buffer.byteLength(body)>maxBytes) throw bad('CONTEXT_SIZE','История API превышает предел отправки. Арена не обрезает её автоматически.');
-    const deadline=AbortSignal.timeout(550000);
+    const deadline=AbortSignal.timeout(Math.min(610000,Math.max(1000,maxWaitMs)));
     try {
       trace({kind:'chat_dispatch',bytes:Buffer.byteLength(body)});
       const response=await this.request(endpoints[profile.provider].url,{

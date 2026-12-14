@@ -36,7 +36,8 @@ export function cleanModelProfile<T extends { model: string; displayName: string
   return { ...person, model, displayName, ...(desktopEffort ? { desktopEffort } : {}) };
 }
 
-export function modelIdentity(person: { model: string; displayName: string; participantType: string; demo?: boolean; desktopModelId?: string; chatProfileId?: string }) {
+export function modelIdentity(person: { model: string; displayName: string; participantType: string; demo?: boolean; desktopModelId?: string; chatProfileId?: string;engineId?:string }) {
+  if(person.engineId)return JSON.stringify(['local-engine',person.engineId]);
   if (person.desktopModelId) return JSON.stringify(['arena-desktop', person.desktopModelId]);
   if (person.chatProfileId) return JSON.stringify(['chat-profile', person.chatProfileId]);
   return JSON.stringify([!!person.demo, person.participantType,
