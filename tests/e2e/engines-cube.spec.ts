@@ -31,7 +31,7 @@ test('choose the eight Russian draughts levels, play an engine locally and keep 
  await expect(page.getByRole('heading',{name:/Ваш ход/})).toBeVisible();
 });
 test('create a three-model cube race from UI, view real CUBIC mesh, ranks, history and replay',async({page})=>{
- const seed='browser-cube-fixture',moves=cubeScramble(seed,1).toReversed().map(inverse);
+ const seed='browser-cube-fixture',moves=cubeScramble(seed,1,2).toReversed().map(inverse);
  const mock=await fakeDesktop((res,send)=>done(res,send,'DECISION_ID: '+decisionId(send)+'\nACTION: '+JSON.stringify({moves})));
  const ctx=createServer({store:openStore(':memory:'),desktop:new ArenaDesktop(mock.port)});
  try{
@@ -39,6 +39,11 @@ test('create a three-model cube race from UI, view real CUBIC mesh, ranks, histo
   const address=await ctx.app.listen({port:0,host:'127.0.0.1'});
   await page.goto(address+'/cube-races');
   await page.getByLabel('Участников одновременно').selectOption('3');
+  await expect(page.getByLabel('Сложность кубика').locator('option')).toHaveCount(8);
+  await expect(page.getByLabel('Сложность кубика')).toHaveValue('2');
+  await page.getByLabel('Дисциплина',{exact:true}).selectOption('fewest');
+  await expect(page.getByLabel('Формат',{exact:true})).toBeDisabled();
+  await page.getByLabel('Дисциплина',{exact:true}).selectOption('step');
   await page.getByLabel('Формат',{exact:true}).selectOption('single');
   await page.getByLabel('Seed (необязательно)').fill(seed);
   for(let i=0;i<3;i++)await page.locator('.cube-roster-item input').nth(i).check();
