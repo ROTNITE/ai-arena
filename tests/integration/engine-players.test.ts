@@ -38,7 +38,7 @@ test('manual model can face an engine without a Desktop connection and cannot im
   const match=ctx.arena.createCustomMatch({title:'Manual against engine',game:'draughts',entrants:[engine,model.id],seed:'manual-v-engine'});
   const playManual=()=>{
    const d=ctx.arena.currentDecision(match.id)!;
-   return ctx.arena.submit(d.id,{matchId:match.id,clientRequestId:randomUUID(),expectedRevision:d.revision,rawResponse:'DECISION_ID: '+d.id+'\nACTION: {"type":"resign"}'});
+   return ctx.arena.submit(d.id,{matchId:match.id,clientRequestId:randomUUID(),expectedRevision:d.revision,sourceConfirmed:true,chatUsed:'Fixture chat',rawResponse:'DECISION_ID: '+d.id+'\nACTION: {"type":"resign"}'});
   };
   const isEngine=()=>ctx.arena.match(match.id).participants.some(p=>p.engineId&&p.entrantId===ctx.arena.currentDecision(match.id)?.actor);
   if(isEngine()){

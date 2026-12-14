@@ -60,7 +60,7 @@ export function cubeStandings(race:Pick<CubeRace,'format'|'entrants'|'rounds'|'s
   return {participantId:p.id,solved:times.length,bestMs:times[0]??null,averageMs,complete,rank:null} as CubeStanding;
  });
  const metric=(x:CubeStanding)=>race.format==='ao5'?x.averageMs:x.bestMs;
- rows.sort((a,b)=>(metric(a)??Infinity)-(metric(b)??Infinity)||(a.bestMs??Infinity)-(b.bestMs??Infinity)||b.solved-a.solved||a.participantId.localeCompare(b.participantId));
+ rows.sort((a,b)=>(metric(a)??Infinity)-(metric(b)??Infinity)||(a.bestMs??Infinity)-(b.bestMs??Infinity)||a.participantId.localeCompare(b.participantId));
  if(race.status==='completed')for(let i=0;i<rows.length;i++){const row=rows[i],prev=rows[i-1];if(!row.complete||metric(row)===null)continue;row.rank=prev&&metric(prev)===metric(row)&&prev.bestMs===row.bestMs?prev.rank:i+1;}
  return rows;
 }

@@ -81,7 +81,7 @@ export function CubeRacePage(){
  const [error,setError]=useState(''),[busy,setBusy]=useState(false),[consent,setConsent]=useState(false),[roundIndex,setRoundIndex]=useState<number|null>(null),[now,setNow]=useState(Date.now());
  const isActive=active(race);
  useEffect(()=>{if(!isActive)return;const poll=window.setInterval(data.refresh,650),clock=window.setInterval(()=>setNow(Date.now()),100);return()=>{clearInterval(poll);clearInterval(clock)}},[isActive,data.refresh]);
- if(!race)return <><ErrorNotice>{data.error}</ErrorNotice><Loading/></>;
+ if(!race)return data.error?<ErrorNotice>{data.error}</ErrorNotice>:<Loading/>;
  const round=race.rounds.find(r=>r.index===roundIndex)??race.rounds.at(-1);
  const requiresApi=race.entrants.some(e=>!!e.profileId);
  async function command(action:'start'|'stop'){setBusy(true);setError('');try{data.setData(await post<RaceView>(path+'/'+action,action==='start'?{apiConsent:consent}:undefined));data.refresh()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}

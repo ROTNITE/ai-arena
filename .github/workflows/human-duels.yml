@@ -31,4 +31,4 @@ jobs:
           AI_ARENA_STOCKFISH: /usr/games/stockfish
       - run: pnpm build
       - run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm exec playwright test tests/e2e/human.spec.ts tests/e2e/chess-clock.spec.ts
+      - run: pnpm exec playwright test tests/e2e/human.spec.ts tests/e2e/chess-clock.spec.ts tests/e2e/engines-cube.spec.ts

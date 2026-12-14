@@ -64,9 +64,10 @@ export class CubeRaces{
  async close(){const job=this.job;if(job){job.stopRequested=true;job.controller.abort();await job.promise}}
  private async run(job:Job){
   const {race,controller}=job;
+  let account:string|null|undefined;
   try{
    if(race.entrants.some(e=>e.modelId)){
-    const desktop=this.desktop!;await desktop.checkSession(controller.signal,true);
+    const desktop=this.desktop!;account=(await desktop.checkSession(controller.signal,true)).current_account_id;
     const available=new Set((await desktop.catalogue(controller.signal)).map(m=>m.id));
     if(race.entrants.some(e=>e.modelId&&!available.has(e.modelId)))throw new ArenaError(422,'CUBE_MODEL_UNAVAILABLE','Выбранная модель недоступна в Arena Desktop.');
    }
@@ -80,7 +81,7 @@ export class CubeRaces{
     const deadline=AbortSignal.timeout(limit),signal=AbortSignal.any([controller.signal,deadline]);
     this.save(race);
     // No sequential dispatch or reuse of chats. All lanes share the same clock origin.
-    const results=await Promise.allSettled(round.lanes.map((lane,i)=>this.solve(job,round,lane,race.entrants[i],start,limit,deadline,signal)));
+    const results=await Promise.allSettled(round.lanes.map((lane,i)=>this.solve(job,round,lane,race.entrants[i],start,limit,deadline,signal,account)));
     round.finishedAt=Date.now();this.save(race);
     if(results.some(r=>r.status==='rejected')){race.errorCode??='CUBE_LANE_ERROR';controller.abort()}
     controller.signal.throwIfAborted();
@@ -95,7 +96,7 @@ export class CubeRaces{
    try{this.save(race)}finally{this.job=undefined;job.release()}
   }
  }
- private async solve(job:Job,round:CubeRound,lane:CubeLane,entrant:CubeEntrant,start:number,limit:number,deadline:AbortSignal,signal:AbortSignal){
+ private async solve(job:Job,round:CubeRound,lane:CubeLane,entrant:CubeEntrant,start:number,limit:number,deadline:AbortSignal,signal:AbortSignal,account:string|null|undefined){
   const {race,controller}=job;const cube=cubeFromBoard(round.initial);
   let chatId:string|undefined;
   const time=()=>Math.max(0,performance.now()-start);
@@ -107,10 +108,14 @@ export class CubeRaces{
     lane.requests++;
     let reply:string;
     if(entrant.modelId){
+     const status=await this.desktop!.checkSession(signal);
+     if(status.current_account_id!==account)throw new ArenaError(409,'DESKTOP_ACCOUNT_CHANGED','Аккаунт изменился во время гонки.');
      chatId=randomUUID();
      reply=await this.desktop!.play({chatId,modelId:entrant.modelId,prompt,signal,onChallenge:challenge=>{
       if(challenge){race.errorCode='DESKTOP_CHALLENGE';controller.abort()}
      }});
+     const receivedAccount=await this.desktop!.checkSession(signal);
+     if(receivedAccount.current_account_id!==account)throw new ArenaError(409,'DESKTOP_ACCOUNT_CHANGED','Аккаунт изменился во время гонки.');
      chatId=undefined;
     }else{
      reply=await this.apis.play(apiFor(entrant)!,prompt,[],signal,()=>{});
