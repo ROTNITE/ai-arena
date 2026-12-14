@@ -89,7 +89,7 @@ export class CubeRaces{
   }catch{/* An unsupported or unavailable status endpoint never clears a block. */}
   return this.get(id);
  }
- private resumable(race:CubeRace){return race.settings?.mode==='solo'&&['interrupted','cancelled'].includes(race.status)&&!!race.rounds[0]?.lanes[0]&&race.rounds[0].lanes[0].status!=='solved'}
+ private resumable(race:CubeRace){return race.settings?.mode==='solo'&&['interrupted','cancelled'].includes(race.status)&&race.rounds[0]?.lanes[0]?.status!=='solved'}
  private startCooldowns(race:CubeRace):CubeStartCooldown[]{
   const now=Date.now();
   return race.entrants.flatMap(e=>{
@@ -155,8 +155,9 @@ export class CubeRaces{
    for(let index=1;index<=(race.format==='ao5'?5:1);index++){
     controller.signal.throwIfAborted();
     const cube=cubeFromMoves(cubeScramble(race.seed!,index,race.settings?.difficulty??7)),initial=structuredClone(cube.cubies);
-    const round:CubeRound=solo&&job.resume?race.rounds[0]:{index,initial,lanes:race.entrants.map(e=>({participantId:e.id,status:'solving',board:structuredClone(initial),progress:cube.progress(),moves:[],requests:0,invalidReplies:0,...(race.settings?{phase:'queued' as const,activeMs:0,timeouts:0,rateRetries:0}:{}),...(solo?{elapsedMs:0,timeline:[]}:{} )}))};
-    if(!job.resume)race.rounds.push(round);
+    const existing=solo&&job.resume?race.rounds[0]:undefined;
+    const round:CubeRound=existing??{index,initial,lanes:race.entrants.map(e=>({participantId:e.id,status:'solving',board:structuredClone(initial),progress:cube.progress(),moves:[],requests:0,invalidReplies:0,...(race.settings?{phase:'queued' as const,activeMs:0,timeouts:0,rateRetries:0}:{}),...(solo?{elapsedMs:0,timeline:[]}:{} )}))};
+    if(!existing)race.rounds.push(round);
     round.startedAt??=Date.now();delete round.finishedAt;
     const start=performance.now(),limit=solo?Infinity:race.limitSeconds!*1000;
     if(solo){

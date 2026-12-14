@@ -1,4 +1,4 @@
-import {useEffect,useMemo,useState} from 'react';
+import {useEffect,useMemo,useRef,useState} from 'react';
 import {Link,useNavigate,useParams} from 'react-router-dom';
 import {api,post,useData,download} from '../api.js';
 import {Head,ErrorNotice,Loading} from '../ui.js';
@@ -10,6 +10,7 @@ import {cubeFromBoard,cubeFacelets,cubeDifficulties,cubeModes,cubeBatchLimit,cub
 import {PALETTES,type Face} from '../../../../packages/core/src/cubic-engine.js';
 import {CubeCanvas} from '../games/CubeCanvas.js';
 import {BoardFocus} from '../games/BoardFocus.js';
+import {recordCubeVideo,cubeStopwatch as stopwatch} from '../games/cube-recording.js';
 
 type RaceView=CubeRace&{standings:CubeStanding[];startCooldowns?:CubeStartCooldown[]};
 type RaceSummary=Pick<CubeRace,'id'|'title'|'status'|'format'|'createdAt'>&{entrantCount:number;roundCount:number};
@@ -77,10 +78,11 @@ function CubeNet({lane,initial,at}:{lane:CubeLane;initial:CubeRound['initial'];a
  const net=cubeFacelets(cubeFromBoard(board));
  return <div className="cube-net" aria-label="Развёртка всех шести граней">{faces.map(face=><div className={'cube-net-face cube-face-'+face} key={face} aria-label={face+': '+net[face]}>{[...net[face]].map((c,i)=><i key={i} style={{background:PALETTES.classic[c as Face]}}/>)}</div>)}</div>
 }
-const stopwatch=(ms:number)=>{const n=Math.max(0,Math.floor(ms/1000));return [Math.floor(n/3600),Math.floor(n/60)%60,n%60].map(v=>String(v).padStart(2,'0')).join(':')+'.'+Math.floor(ms%1000/100)};
 function LaneCard({lane,entrant,round,now,limit,stop}:{lane:CubeLane;entrant:CubeEntrant;round:CubeRound;now:number;limit:number|null;stop?:()=>void}){
  const [at,setAt]=useState<number|null>(null),[replay,setReplay]=useState<number|null>(null),[playFrom,setPlayFrom]=useState<number|null>(null);
  const [showTime,setShowTime]=useState(true),[showPosition,setShowPosition]=useState(true);
+ const video=useRef<AbortController|null>(null),[videoProgress,setVideoProgress]=useState<number|null>(null),[videoError,setVideoError]=useState('');
+ useEffect(()=>()=>video.current?.abort(),[]);
  const solo=limit===null,live=lane.status==='solving',duration=cubeElapsedMs(lane,now);
  const replayDuration=lane.elapsedMs??0,timeline=lane.timeline,playing=playFrom!==null;
  useEffect(()=>{
@@ -89,7 +91,7 @@ function LaneCard({lane,entrant,round,now,limit,stop}:{lane:CubeLane;entrant:Cub
   const tick=(t:number)=>{const value=Math.min(replayDuration,offset+t-begin);setReplay(value);if(value>=replayDuration){setPlayFrom(null);return}frame=requestAnimationFrame(tick)};
   frame=requestAnimationFrame(tick);return()=>cancelAnimationFrame(frame);
  },[playFrom,live,replayDuration]);
- useEffect(()=>{if(live){setPlayFrom(null);setReplay(null);setAt(null)}},[live]);
+ useEffect(()=>{if(live){video.current?.abort();setPlayFrom(null);setReplay(null);setAt(null)}},[live]);
  const replayTime=live?null:replay,position=live?null:replayTime===null?at:cubeReplayMoveCount(timeline??[],replayTime);
  const shown=useMemo(()=>position===null?lane.moves:lane.moves.slice(0,position),[lane.moves,position]);
  const shownProgress=useMemo(()=>{if(position===null)return lane.progress;const cube=cubeFromBoard(round.initial);for(const move of shown)cube.apply(move);return cube.progress()},[position,lane.progress,round.initial,shown]);
@@ -100,6 +102,12 @@ function LaneCard({lane,entrant,round,now,limit,stop}:{lane:CubeLane;entrant:Cub
  const reset=()=>{setPlayFrom(null);setReplay(null);setAt(null)};
  const toggleReplay=()=>{if(playing){setPlayFrom(null);return}const offset=replay===null||replay>=replayDuration?0:replay;setAt(null);setReplay(offset);setPlayFrom(offset)};
  const playback=solo&&!live&&timeline!==undefined&&replayDuration>0;
+ async function exportVideo(){
+  if(video.current||!playback)return;
+  const controller=new AbortController();video.current=controller;setVideoProgress(0);setVideoError('');setPlayFrom(null);
+  try{const blob=await recordCubeVideo({lane,round,name:entrant.displayName,showTime,showPosition,signal:controller.signal,progress:setVideoProgress});if(blob&&!controller.signal.aborted)download('cube-'+entrant.displayName.replace(/[^a-zA-Z0-9_-]/g,'-')+'-'+Date.now()+'.webm',blob,'video/webm');}
+  catch(e){if(!controller.signal.aborted)setVideoError((e as Error).message)}finally{video.current=null;setVideoProgress(null)}
+ }
  return <article className={'panel cube-lane lane-'+lane.status+(solo?' cube-solo-lane':'')}>
   <div className="cube-lane-heading"><div><strong style={{color:entrant.color||undefined}}>{entrant.displayName}</strong><small>{status}{retry?' · '+retry+' с':''}{lane.errorCode?' · '+(issueLabels[lane.errorCode]??lane.errorCode):''}</small></div><strong className="cube-clock">{lane.status==='dnf'?'DNF':clock}</strong></div>
   <BoardFocus><div className={'cube-render'+(!showPosition?' cube-hide-position':'')}>
@@ -112,7 +120,7 @@ function LaneCard({lane,entrant,round,now,limit,stop}:{lane:CubeLane;entrant:Cub
   {solo&&<small>Запись: {stopwatch(duration)} · активное время {seconds((lane.activeMs??0)+(lane.activeSince!==undefined?Math.max(0,now-lane.activeSince):0))}</small>}
   {(lane.rateRetries||lane.rateScope||lane.timeouts||lane.invalidReplies||lane.lastIssue)?<small className="cube-lane-diagnostic">Лимиты: {lane.rateRetries??0}{lane.rateScope?' ('+(scopeLabels[lane.rateScope]??lane.rateScope)+')':''} · таймауты: {lane.timeouts??0} · ошибки: {lane.invalidReplies}{lane.lastIssue?' · '+(issueLabels[lane.lastIssue]??lane.lastIssue):''}{lane.rateOrigin==='cached'?' · сохранённый лимит, без новой отправки':''}{lane.status==='error'&&lane.rateUntil?' · не ранее '+localTime(lane.rateUntil):''}</small>:null}
   <progress max={54} value={lane.progress} aria-label="Наклейки совпадают с центрами"/>
-  {playback&&<div className="cube-recording"><strong>Запись в реальном времени · {stopwatch(replayDuration)}</strong><small>Сохраняет паузы между ответами и всю длительность попытки. При продолжении остановленной сборки время простоя вне попытки не учитывается.</small><label>Время записи: {stopwatch(replay??replayDuration)}<input aria-label="Время записи" type="range" min={0} max={replayDuration} step={1} value={replay??replayDuration} onChange={e=>{setPlayFrom(null);setAt(null);setReplay(Number(e.target.value))}}/></label><div className="cube-recording-actions"><button type="button" className="button secondary" onClick={toggleReplay}>{playing?'Пауза':'Воспроизвести запись 1×'}</button><button type="button" className="button secondary" onClick={reset}>К итоговой позиции</button></div></div>}
+  {playback&&<div className="cube-recording"><strong>Запись в реальном времени · {stopwatch(replayDuration)}</strong><small>Сохраняет паузы между ответами и всю длительность попытки. При продолжении остановленной сборки время простоя вне попытки не учитывается.</small><label>Время записи: {stopwatch(replay??replayDuration)}<input aria-label="Время записи" type="range" min={0} max={replayDuration} step={1} value={replay??replayDuration} onChange={e=>{setPlayFrom(null);setAt(null);setReplay(Number(e.target.value))}}/></label><div className="cube-recording-actions"><button type="button" className="button secondary" onClick={toggleReplay}>{playing?'Пауза':'Воспроизвести запись 1×'}</button><button type="button" className="button secondary" onClick={reset}>К итоговой позиции</button>{videoProgress===null?<button type="button" className="button secondary" onClick={()=>void exportVideo()}>Экспорт WebM 1×</button>:<button type="button" className="button secondary" onClick={()=>video.current?.abort()}>Отменить экспорт · {videoProgress}%</button>}</div><div className="cube-recording-actions"><button type="button" className="button secondary" onClick={()=>setShowTime(v=>!v)}>{showTime?'Скрыть время в записи':'Показать время в записи'}</button><button type="button" className="button secondary" onClick={()=>setShowPosition(v=>!v)}>{showPosition?'Скрыть позицию в записи':'Показать позицию в записи'}</button></div><small>WebM 1920×1080, 30 FPS: создаётся в браузере с полной длительностью записи, без ускорения. Оставьте вкладку открытой. Длинный экспорт требует свободной памяти и места на диске.</small>{videoError&&<small role="alert">{videoError}</small>}</div>}
   {!live&&lane.moves.length>0&&<label>Повтор ходов: {position??lane.moves.length}/{lane.moves.length}<input aria-label={'Повтор '+entrant.displayName} type="range" min={0} max={lane.moves.length} value={position??lane.moves.length} onChange={e=>{setPlayFrom(null);setReplay(null);setAt(Number(e.target.value))}}/>{!playback&&<button type="button" className="button secondary" onClick={reset}>К итоговой позиции</button>}</label>}
  </article>
 }
@@ -121,7 +129,7 @@ export function CubeRacePage(){
  const data=useData<RaceView>(path),race=data.data;
  const [error,setError]=useState(''),[busy,setBusy]=useState(false),[consent,setConsent]=useState(false),[roundIndex,setRoundIndex]=useState<number|null>(null),[now,setNow]=useState(Date.now());
  const isActive=active(race),isDraft=race?.status==='draft';
- const canResume=race?.settings?.mode==='solo'&&['cancelled','interrupted'].includes(race.status)&&!!race.rounds[0]?.lanes[0]&&race.rounds[0].lanes[0].status!=='solved';
+ const canResume=race?.settings?.mode==='solo'&&['cancelled','interrupted'].includes(race.status)&&race.rounds[0]?.lanes[0]?.status!=='solved';
  useEffect(()=>{if(!isActive)return;const poll=window.setInterval(data.refresh,650),clock=window.setInterval(()=>setNow(Date.now()),100);return()=>{clearInterval(poll);clearInterval(clock)}},[isActive,data.refresh]);
  useEffect(()=>{if(!isDraft&&!canResume)return;const poll=window.setInterval(data.refresh,5000),clock=window.setInterval(()=>setNow(Date.now()),1000);return()=>{clearInterval(poll);clearInterval(clock)}},[isDraft,canResume,data.refresh]);
  if(!race)return data.error?<ErrorNotice>{data.error}</ErrorNotice>:<Loading/>;
