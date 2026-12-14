@@ -45,7 +45,6 @@ export function DesktopProvider({ children }: { children: ReactNode }) {
     void api<Status>('/desktop').then(status => {
       if (cancelled) return;
       setValue(status);
-      if (!status.enabled) return;
       events = new EventSource('/api/v1/desktop/events');
       events.onmessage = message => {
         try { setValue(JSON.parse(message.data) as Status); }

@@ -972,8 +972,9 @@ export class Arena {
     if (!decision) return null;
     const match = this.mrow(matchId);
     const config = this.config(this.trow(match.tournament_id));
+    const actor = this.entrants(match.tournament_id).find(person => person.entrantId === decision.actor);
+    if(actor?.engineId)return null;
     if (config.humanSide !== undefined) {
-      const actor = this.entrants(match.tournament_id).find(person => person.entrantId === decision.actor);
       if (actor?.participantType === 'human' || config.humanAutomatic || (requiresAutomaticOpponent(config.game)&&!config.humanRelay)) return null;
     }
     return decision;

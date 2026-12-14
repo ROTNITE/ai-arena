@@ -1,4 +1,6 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { EngineCatalogue } from './EngineCatalogue.js';
+import { engineSupports } from '../../../../packages/shared/src/engine-profiles.js';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Anchor, ArrowRight, ArrowUpRight, CircleDot, Crown, Disc, ExternalLink, Grid2X2, Grid3X3, Layers3, Plus, Save, Spade, Swords, Trophy, Users } from 'lucide-react';
 import type { Participant, ParticipantInput, TournamentInput } from '../../../../packages/shared/src/index.js';
@@ -128,6 +130,7 @@ export function ParticipantsPage() {
     <ErrorNotice>{error || list.error}</ErrorNotice>
     <DesktopCatalogue onImport={() => { setDesktopOnly(true); list.refresh(); }}/> 
     <ChatCatalogue onImport={() => {setDesktopOnly(false);list.refresh();}}/>
+    <EngineCatalogue onImport={()=>{setDesktopOnly(false);list.refresh();}}/>
     {form && <form className="panel form" onSubmit={save}><h2>{editing ? 'Редактировать профиль' : 'Новый участник'}</h2>
       <div className="form-grid">
         {([['displayName', 'Имя участника', true], ['model', 'Название модели', form.participantType === 'fixed_model'], ['version', 'Версия модели', false],
@@ -173,7 +176,7 @@ export function ParticipantsPage() {
         {!!person.configuration && [person.configuration.reasoningIntensity, person.configuration.chatLength, person.configuration.responseSpeed].some(Boolean) &&
           <p>{[person.configuration.reasoningIntensity, person.configuration.chatLength, person.configuration.responseSpeed].filter(Boolean).join(' · ')}</p>}
         <div className="button-row">{person.chatUrl && <a className="text-button" href={person.chatUrl} target="_blank" rel="noreferrer"><ExternalLink size={13}/> Чат</a>}
-        <button className="text-button" onClick={() => {
+        <button className="text-button" disabled={!!person.engineId} onClick={() => {
           setEditing(person.id);
           const { displayName, model, version, chatUrl, participantType, configuration, color, avatar, notes, active } = person;
           setForm({ displayName, model, version, chatUrl, participantType, configuration, color, avatar, notes, active });
@@ -247,7 +250,7 @@ export function NewTournament({ custom = false }: { custom?: boolean }) {
     <ErrorNotice>{error || participants.error || games.error}</ErrorNotice>
     <form className="panel form" onSubmit={save}><fieldset hidden={step !== 'rules'} disabled={step !== 'rules'}><div className="form-grid">
       <label className="wide">{custom ? "Название матча (необязательно)" : "Название турнира"}<input required={!custom} maxLength={120} value={form.title} onChange={e => change('title', e.target.value)} placeholder="Например, Arena Masters"/></label>
-      <label htmlFor="arena-game-select"><span id="arena-game-label">Игра</span><select id="arena-game-select" aria-labelledby="arena-game-label" aria-label="Игра" disabled={!games.data?.length} value={form.game} onChange={e => { setForm(current => ({ ...current, game: e.target.value as TournamentInput['game'], gameConfig: {} })); setPreview(undefined); }}>
+      <label htmlFor="arena-game-select"><span id="arena-game-label">Игра</span><select id="arena-game-select" aria-labelledby="arena-game-label" aria-label="Игра" disabled={!games.data?.length} value={form.game} onChange={e => { setForm(current => ({ ...current, game: e.target.value as TournamentInput['game'], gameConfig: {},entrants:[],efforts:{} })); setPreview(undefined); }}>
         {!games.data?.length && <option value={form.game}>{gameModes.find(mode=>mode.id===form.game)?.title ?? form.game}</option>}{games.data?.map(game => <option key={game.id} value={game.id}>{game.title}</option>)}</select></label>
       {!custom && <label>Формат<select value={form.format} onChange={e => change('format', e.target.value as TournamentInput['format'])}>
         {Object.entries(formats).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>}
@@ -280,7 +283,8 @@ export function NewTournament({ custom = false }: { custom?: boolean }) {
       <label className="wide">Описание<textarea rows={2} maxLength={2000} value={form.description ?? ''} onChange={e => change('description', e.target.value)}/></label>
     </div><button type="submit" className="button primary roster-next" value="next" disabled={!gameReady}>К выбору участников</button></fieldset>
       <fieldset hidden={step !== 'roster'} disabled={step !== 'roster'} className="roster-step">
-      <RosterPicker people={participants.data ?? []} registered={copy?.registered} roster={roster} official={fairness.preset !== 'SHOWCASE'} limit={custom ? 2 : 32} change={value => {
+      {(form.game==='chess'||form.game==='draughts')&&<EngineCatalogue game={form.game} onImport={()=>participants.refresh()}/>}
+       <RosterPicker people={(participants.data ?? []).filter(p=>engineSupports(p,form.game))} registered={copy?.registered} roster={roster} official={fairness.preset !== 'SHOWCASE'} limit={custom ? 2 : 32} change={value => {
         setForm(current => ({ ...current, ...value })); setPreview(undefined);
       }}/>
       {!participants.data?.length && <Link to="/participants">Сначала добавьте участников</Link>}

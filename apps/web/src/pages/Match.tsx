@@ -286,7 +286,7 @@ export function MatchPage({ sounds }: { sounds?: boolean }) {
   const requiresApi=match.participants.some(person=>!!apiProfile(person));
   const connectionReady=opponents.every(person=>{
     const profile=apiProfile(person);
-    return profile ? apiProviders.includes(profile.provider):!!person.desktopModelId && desktopEnabled;
+    return !!person.engineId||(profile ? apiProviders.includes(profile.provider):!!person.desktopModelId && desktopEnabled);
   });
   const autoAvailable = !match.incidentPending && match.tournament.status === 'ACTIVE' &&
     ['SCHEDULED', 'IN_PROGRESS', 'PAUSED', 'ABORTED'].includes(match.status) && session?.status !== 'QUARANTINED' &&
