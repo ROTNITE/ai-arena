@@ -31,6 +31,7 @@ export async function fakeDesktop(onSend?: (res: ServerResponse, send: Send, ind
   let workspace = false;
   let showCount = 0;
   let metadataAvailable=true;
+  let usage:object|undefined;
   const chats = new Map<string,{id:string;eval_id:string;mode:string;modality:string;message_count:number}>();
   const server = createServer(async (req, res) => {
     const url = req.url ?? '';
@@ -52,6 +53,7 @@ export async function fakeDesktop(onSend?: (res: ServerResponse, send: Send, ind
       modelQueries.push(url);
       return json(models);
     }
+    if (url === '/api/usage'&&usage) return json(usage);
     if (url === '/api/chats') return metadataAvailable ? json([...chats.values()]) : json({error:'Unsupported'},404);
     if (url === '/api/memory') return json({ enabled: enabledMemory, folder: workspace ? 'C:/fixture' : null });
     if (url === '/api/engine/show') { showCount++; return json({ ok: true }); }
@@ -78,6 +80,7 @@ export async function fakeDesktop(onSend?: (res: ServerResponse, send: Send, ind
   return { port, turns, stops, models, modelQueries, statusQueries,
     dropRemoteContext: (id:string) => { const chat=chats.get(id); if(chat) chat.eval_id='renewed-'+id; },
     noMetadata: () => { metadataAvailable=false; },
+    setUsage: (value:object) => {usage=value},
     showCount: () => showCount, setAccount: (value: string) => { account = value; },
     rotateToken: () => { token = 'e'.repeat(43); },
     setPrivateMemory: () => { enabledMemory = true; workspace = true; },

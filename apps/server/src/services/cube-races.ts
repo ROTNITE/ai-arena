@@ -16,17 +16,24 @@ const apiFor=(entrant:CubeEntrant)=>apiProfile({chatProfileId:entrant.profileId}
 export class CubeRaces{
  private job?:Job;
  private readonly cooldowns=createCubeCooldowns();
+ private readonly clearedThrough=new Map<string,number>();
  private readonly supported:boolean;
  constructor(private readonly store:Store,private readonly arena:Arena,private readonly desktop:ArenaDesktop|undefined,private readonly apis:ChatApis,private readonly reserve:()=>()=>void){
   this.supported=Number(store.db.prepare('PRAGMA user_version').get()?.user_version)>=7;
   if(this.supported){
    const now=Date.now();
+   try{
+    const saved=JSON.parse(store.get<{value:string}>("SELECT value FROM settings WHERE key='cube-account-revalidation'")?.value??'{}') as Record<string,unknown>;
+    for(const [key,ts] of Object.entries(saved))if((key==='legacy'||/^[a-f0-9]{64}$/.test(key))&&typeof ts==='number'&&Number.isSafeInteger(ts)&&ts>0&&ts<=now+1000)this.clearedThrough.set(key,ts);
+   }catch{/* malformed optional diagnostic metadata is not evidence */}
    // Persisted diagnostics already contain the provider's earliest retry
    // time. Restore only live cooldowns, without loading full cube snapshots.
-   const saved=store.all<{modelId:string;scope:unknown;until:number}>(`
+   const saved=store.all<{modelId:string;scope:unknown;until:number;observedAt:number;accountKey:string|null}>(`
     SELECT json_extract(e.value,'$.modelId') AS modelId,
            json_extract(l.value,'$.rateScope') AS scope,
-           json_extract(l.value,'$.rateUntil') AS until
+           json_extract(l.value,'$.rateUntil') AS until,
+           coalesce(json_extract(l.value,'$.rateObservedAt'),json_extract(r.value,'$.finishedAt'),json_extract(r.value,'$.startedAt'),c.created_at) AS observedAt,
+           json_extract(l.value,'$.rateAccountKey') AS accountKey
     FROM cube_races c, json_each(c.payload,'$.rounds') r,
          json_each(r.value,'$.lanes') l, json_each(c.payload,'$.entrants') e
     WHERE c.created_at>=? AND json_type(l.value,'$.rateUntil')='integer'
@@ -34,7 +41,11 @@ export class CubeRaces{
       AND json_type(e.value,'$.modelId')='text'
       AND json_extract(e.value,'$.id')=json_extract(l.value,'$.participantId')
    `,now-7*86400000,now);
-   for(const entry of saved)rememberCubeCooldown(this.cooldowns,entry.modelId,cubeRateScope(entry.scope),entry.until);
+   for(const entry of saved){
+    const scope=cubeRateScope(entry.scope),accountKey=entry.accountKey??undefined;
+    if(scope==='account'&&(this.clearedThrough.get(accountKey??'legacy')??0)>entry.observedAt)continue;
+    rememberCubeCooldown(this.cooldowns,entry.modelId,scope,entry.until,entry.observedAt,accountKey);
+   }
   }
   if(this.supported)for(const row of store.all<{payload:string}>("SELECT payload FROM cube_races WHERE status IN ('running','preparing')")){
    const race=JSON.parse(row.payload) as CubeRace;race.status='interrupted';race.errorCode='SERVER_RESTART';
@@ -49,6 +60,33 @@ export class CubeRaces{
   return JSON.parse(row.payload) as CubeRace;
  }
  private save(race:CubeRace){this.store.run('INSERT INTO cube_races(id,created_at,status,payload) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,payload=excluded.payload',race.id,race.createdAt,race.status,JSON.stringify(race))}
+ private accountKey(account:string|null|undefined){return account?createHash('sha256').update(account).digest('hex'):undefined}
+ // A real successful later text request is evidence, not permission to
+ // ignore an active 429. Never clear model, daily, modality or unknown limits.
+ noteDesktopSuccess(account:string|null|undefined,sentAt:number):boolean{
+  const current=this.cooldowns.account,key=this.accountKey(account);
+  if(this.job||!current||!key||current.accountKey&&current.accountKey!==key||!Number.isSafeInteger(sentAt)||sentAt<=current.observedAt||sentAt>Date.now()+1000)return false;
+  const entry=current.accountKey??'legacy';
+  const next=new Map(this.clearedThrough);
+  next.set(entry,Math.max(next.get(entry)??0,sentAt));
+  this.store.run("INSERT INTO settings VALUES ('cube-account-revalidation',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",JSON.stringify(Object.fromEntries(next)),new Date().toISOString());
+  this.clearedThrough.set(entry,next.get(entry)!);
+  delete this.cooldowns.account;
+  return true;
+ }
+ async refreshLimits(id:string){
+  const race=this.read(id),current=this.cooldowns.account;
+  if(race.status!=='draft'||this.job||!current||current.until<=Date.now()||!this.desktop||!race.entrants.some(e=>e.modelId))return this.view(race);
+  const signal=AbortSignal.timeout(10000);
+  try{
+   const account=(await this.desktop.checkSession(signal)).current_account_id;
+   if(account){
+    const evidence=await this.desktop.recentEvaluation(account,signal);
+    if(evidence!==undefined&&(await this.desktop.checkSession(signal)).current_account_id===account&&!this.job&&this.cooldowns.account===current)this.noteDesktopSuccess(account,evidence);
+   }
+  }catch{/* An unsupported or unavailable status endpoint never clears a block. */}
+  return this.get(id);
+ }
  private startCooldowns(race:CubeRace):CubeStartCooldown[]{
   const now=Date.now();
   return race.entrants.flatMap(e=>{
@@ -219,8 +257,8 @@ export class CubeRaces{
     if(error){
      const rate=cubeRate(error),errorCode=code(error);
      if(rate){
-      const retry=pacing.rate(rateKey,rate,(lane.rateRetries??0)+(providerRateRetry?1:0));
-      lane.rateScope=rate.scope;lane.rateUntil=retry.until;lane.rateOrigin='provider';lane.lastIssue='DESKTOP_RATE_LIMIT';lane.rateRetries=(lane.rateRetries??0)+1;
+      const retry=pacing.rate(rateKey,rate,(lane.rateRetries??0)+(providerRateRetry?1:0),this.accountKey(account));
+      lane.rateScope=rate.scope;lane.rateUntil=retry.until;lane.rateOrigin='provider';lane.rateObservedAt=retry.observedAt;lane.rateAccountKey=retry.accountKey;lane.lastIssue='DESKTOP_RATE_LIMIT';lane.rateRetries=(lane.rateRetries??0)+1;
       if(retry.retry&&!deadline.aborted&&remaining()>0&&lane.requests<cubeMaxRequests){
        // The same account/model must wait. No rapid retry and no substitution.
        feedback='Previous request was rate-limited; use the current state and return a short batch.';
@@ -283,7 +321,7 @@ export class CubeRaces{
     if(e instanceof CubeCooldownError){
      lane.rateScope=e.cooldown?.scope??'unknown';
      lane.rateUntil=e.cooldown?.until;
-     lane.rateOrigin='cached';
+     lane.rateOrigin='cached';lane.rateObservedAt=e.cooldown?.observedAt;lane.rateAccountKey=e.cooldown?.accountKey;
     }
     fail(code(e));
    }

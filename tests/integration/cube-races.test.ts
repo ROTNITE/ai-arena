@@ -313,3 +313,47 @@ test('account cooldown blocks new all-Desktop race before start, retains exact r
   }finally{vi.restoreAllMocks();await reopened.app.close()}
  }finally{vi.restoreAllMocks();await ctx.app.close().catch(()=>{});await mock.close();rmSync(directory,{recursive:true,force:true})}
 },24000);
+
+test('account cooldown revalidates from a later successful Desktop text evaluation, persists evidence and never probes by sending',async()=>{
+ const seed='account-revalidation',moves=fastSolution(seed);
+ let limited=true;
+ const mock=await fakeDesktop((res,send)=>{
+  if(limited){event(res,{type:'error',code:'rate_limit',message:'Arena is rate-limiting this account',wait:1980});res.end();return}
+  done(res,send,fastReply(send,moves));
+ });
+ const dir=mkdtempSync(join(tmpdir(),'cube-revalidation-')),dbPath=join(dir,'arena.sqlite');
+ const ctx=createServer({store:openStore(dbPath),desktop:new ArenaDesktop(mock.port)});
+ const realNow=Date.now.bind(Date);
+ try{
+  const p=await ctx.autoplay.sync(),cfg={title:'Revalidation',participantIds:p.ids.slice(0,2),format:'single',seed,settings:{...fastSettings,parallel:1}};
+  const first=ctx.cubeRaces.create(cfg);ctx.cubeRaces.start(first.id);
+  await expect.poll(()=>ctx.cubeRaces.get(first.id).status,{timeout:8000}).toBe('interrupted');
+  const lane=ctx.cubeRaces.get(first.id).rounds[0].lanes.find(l=>l.requests===1)!;
+  const draft=ctx.cubeRaces.create(cfg),check='/api/v1/cube-races/'+draft.id+'/check-limits';
+  const observed=lane.rateObservedAt!;
+  const usage=(ts:number,remaining:number,account='test-account',modality='chat',events:object[]=[])=>{
+   const entry={ts:ts/1000,remaining,reset:Math.ceil(lane.rateUntil!/1000)};
+   mock.setUsage({current_account:account,live:{[account]:{...entry,bucket:'evaluation',modality,email:'fixture'}},buckets:{[account]:{evaluation:entry}},events});
+  };
+  vi.spyOn(Date,'now').mockImplementation(()=>realNow()+5000);
+  for(const [ts,remaining,account,modality] of [[observed-1000,10,'test-account','chat'],[observed+2000,0,'test-account','chat'],[observed+2000,10,'other-account','chat'],[observed+2000,10,'test-account','image']] as const){
+   usage(ts,remaining,account,modality);
+   const r=await ctx.app.inject({method:'POST',url:check});expect(r.statusCode).toBe(200);expect(r.json().startCooldowns).toHaveLength(2);
+  }
+  usage(observed+2000,10,'test-account','chat',[{account:'fixture',ts:Math.ceil((observed+3000)/1000)}]);
+  expect((await ctx.app.inject({method:'POST',url:check})).json().startCooldowns).toHaveLength(2);
+  usage(observed+2000,10);
+  expect((await ctx.app.inject({method:'POST',url:check})).json().startCooldowns).toEqual([]);
+  expect(mock.turns).toHaveLength(1);expect(ctx.cubeRaces.get(draft.id).status).toBe('draft');
+  await ctx.app.close();
+  const reopened=createServer({store:openStore(dbPath),desktop:new ArenaDesktop(mock.port)});
+  try{
+   expect(reopened.cubeRaces.get(draft.id).startCooldowns).toEqual([]);
+   limited=false;const started=await reopened.app.inject({method:'POST',url:'/api/v1/cube-races/'+draft.id+'/start',payload:{}});
+   expect(started.statusCode,started.body).toBe(202);
+   await expect.poll(()=>reopened.cubeRaces.get(draft.id).status,{timeout:8000}).toBe('completed');
+   expect(mock.turns).toHaveLength(3);
+   expect(reopened.cubeRaces.get(first.id).rounds[0].lanes.find(l=>l.requests===1)?.rateUntil).toBe(lane.rateUntil);
+  }finally{vi.restoreAllMocks();await reopened.app.close()}
+ }finally{vi.restoreAllMocks();await ctx.app.close().catch(()=>{});await mock.close();rmSync(dir,{recursive:true,force:true})}
+},24000);

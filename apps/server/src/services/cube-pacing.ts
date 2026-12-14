@@ -3,7 +3,7 @@ import {DesktopError} from '../transport/desktop.js';
 
 export type CubeRateScope='daily'|'model'|'modality'|'account'|'unknown';
 export type CubeRate={scope:CubeRateScope;seconds?:number};
-export type Cooldown={until:number;scope:CubeRateScope};
+export type Cooldown={until:number;scope:CubeRateScope;observedAt:number;accountKey?:string};
 // This is a local admission denial, not a new HTTP/SSE rate-limit response.
 export class CubeCooldownError extends DesktopError{
  constructor(readonly cooldown:Cooldown|undefined){
@@ -11,21 +11,30 @@ export class CubeCooldownError extends DesktopError{
  }
 }
 export function activeCubeCooldown(state:CubeCooldowns,id:string,now=Date.now()):Cooldown|undefined{
- const global=state.global,model=state.models.get(id);
- const current=global&&(!model||global.until>=model.until)?global:model;
- return current&&current.until>now?current:undefined;
+ return [state.account,state.global,state.models.get(id)].filter((c):c is Cooldown=>!!c&&c.until>now).sort((a,b)=>b.until-a.until)[0];
 }
 export function cubeRate(error:unknown):CubeRate|undefined{
  if(error instanceof DesktopError&&error.code==='DESKTOP_RATE_LIMIT')return {scope:error.rate?.rateScope??'unknown',seconds:error.rate?.retryAfterSeconds};
  return undefined;
 }
-export type CubeCooldowns={nextDesktop:number;global?:Cooldown;models:Map<string,Cooldown>};
+export type CubeCooldowns={nextDesktop:number;account?:Cooldown;global?:Cooldown;models:Map<string,Cooldown>};
 export const createCubeCooldowns=():CubeCooldowns=>({nextDesktop:0,models:new Map()});
-export function rememberCubeCooldown(state:CubeCooldowns,id:string,scope:CubeRateScope,until:number){
- if(!Number.isSafeInteger(until)||until<=Date.now())return;
- if(scope==='model'){
-  if((state.models.get(id)?.until??0)<until)state.models.set(id,{until,scope});
- }else if((state.global?.until??0)<until)state.global={until,scope};
+export function rememberCubeCooldown(state:CubeCooldowns,id:string,scope:CubeRateScope,until:number,observedAt=Date.now(),accountKey?:string):Cooldown{
+ const next:Cooldown={until,scope,observedAt,accountKey};
+ if(!Number.isSafeInteger(until)||until<=Date.now())return next;
+ const previous=scope==='model'?state.models.get(id):scope==='account'?state.account:state.global;
+ // A newer observation never shortens a still-live provider deadline.
+ if(previous&&previous.until>Date.now()){
+  next.until=Math.max(next.until,previous.until);
+  next.observedAt=Math.max(next.observedAt,previous.observedAt);
+  // Preserve a non-account scope and never reclassify it as an account block.
+  if(scope!=='model'&&scope!=='account'&&previous.until>until)next.scope=previous.scope;
+  if(scope==='account'&&previous.accountKey!==accountKey)next.accountKey=undefined;
+ }
+ if(scope==='model')state.models.set(id,next);
+ else if(scope==='account')state.account=next;
+ else state.global=next;
+ return next;
 }
 export function cubeRateScope(value:unknown):CubeRateScope{
  return value==='daily'||value==='model'||value==='modality'||value==='account'?value:'unknown';
@@ -49,17 +58,17 @@ export class CubePacing{
   rememberCubeCooldown(this.cooldowns,id,scope,until);
   return Math.max(until,this.cooldown(id)?.until??0);
  }
- rate(id:string,rate:CubeRate,retries:number){
+ rate(id:string,rate:CubeRate,retries:number,accountKey?:string){
   const global=rate.scope!=='model',now=Date.now();
   // Never shorten Retry-After. For an unknown daily reset do not probe again
   // automatically; retain a conservative one-minute process cooldown.
   const seconds=Math.max(5,rate.seconds??(rate.scope==='daily'?60:10*2**Math.min(retries,2)));
   const until=now+seconds*1000;
-  if(global&&(this.cooldowns.global?.until??0)<=now)this.globalWindows++;
-  rememberCubeCooldown(this.cooldowns,id,rate.scope,until);
+  if(global&&Math.max(this.cooldowns.global?.until??0,this.cooldowns.account?.until??0)<=now)this.globalWindows++;
+  const saved=rememberCubeCooldown(this.cooldowns,id,rate.scope,until,now,accountKey);
   const retry=rate.scope!=='daily'&&seconds<=30&&retries<2&&(!global||this.globalWindows<=2)&&!this.blockedGlobal&&!this.blockedModels.has(id);
   if(!retry){if(global)this.blockedGlobal=true;else this.blockedModels.add(id)}
-  return {retry,until:Math.max(until,this.cooldown(id)?.until??0)};
+  return {retry,until:saved.until,observedAt:saved.observedAt,accountKey:saved.accountKey};
  }
  async acquire(id:string,desktop:boolean,signal:AbortSignal,report:(until:number|undefined)=>void){
   const ticket={desktop,id};this.queue.push(ticket);
