@@ -1,6 +1,6 @@
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom';
-import { Activity, ChevronRight, CircleHelp, Film, LayoutDashboard, Plus, Settings, Swords, Trophy, Users, ChartNoAxesColumnIncreasing } from 'lucide-react';
+import { Activity, ChevronRight, CircleHelp, Film, LayoutDashboard, Plus, Settings, Swords, Trophy, Users, ChartNoAxesColumnIncreasing, Box } from 'lucide-react';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import type { Arena } from '../../server/src/services/arena.js';
 import { api, download, useData, type GameInfo } from './api.js';
@@ -18,8 +18,10 @@ import './arena-theme.css';
 const navigation = [
   ['/dashboard', 'Панель', LayoutDashboard], ['/participants', 'Участники', Users], ['/tournaments', 'Турниры', Trophy],
   ['/play', 'Играть против ИИ', Swords], ['/matches', 'Матчи', Swords], ['/rankings', 'Рейтинги', ChartNoAxesColumnIncreasing], ['/replays', 'Повторы', Film],
-  ['/settings', 'Настройки', Settings],
+  ['/cube-races', 'Кубик Рубика', Box], ['/settings', 'Настройки', Settings],
 ] as const;
+const CubeRacesPage=lazy(()=>import('./pages/CubeRaces.js').then(m=>({default:m.CubeRacesPage})));
+const CubeRacePage=lazy(()=>import('./pages/CubeRaces.js').then(m=>({default:m.CubeRacePage})));
 const ReplayList = lazy(() => import('./pages/Replay.js').then(module => ({ default: module.ReplayList })));
 const ReplayPage = lazy(() => import('./pages/Replay.js').then(module => ({ default: module.ReplayPage })));
 type Preferences = { theme: 'dark' | 'light'; motion: boolean; motionScale: number; sounds: boolean;
@@ -158,6 +160,7 @@ function App() {
         <Route path="/tournaments/new" element={<NewTournament/>}/><Route path="/tournaments/:id" element={<TournamentPage/>}/>
         <Route path="/tournaments/:id/roster" element={<EditRosterPage/>}/>
         <Route path="/play" element={<HumanSetup/>}/><Route path="/matches" element={<MatchListPage/>}/><Route path="/matches/new" element={<NewTournament key={"custom"+location.search} custom/>}/><Route path="/matches/:id" element={<MatchPage key={location.pathname} sounds={preferences?.sounds}/>}/>
+        <Route path="/cube-races" element={<CubeRacesPage/>}/><Route path="/cube-races/:id" element={<CubeRacePage key={location.pathname}/>}/>
         <Route path="/rankings" element={<Rankings/>}/><Route path="/replays" element={<ReplayList/>}/>
         <Route path="/replays/:id" element={<ReplayPage key={location.pathname}/>}/><Route path="/settings" element={<SettingsPage preferences={preferences} update={settings.setData}/>}/>
         <Route path="*" element={<Empty title="Страница не найдена" description="Проверьте ссылку или вернитесь на панель." to="/dashboard" action="Панель"/>}/>

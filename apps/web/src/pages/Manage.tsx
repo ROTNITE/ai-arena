@@ -190,7 +190,7 @@ export function TournamentList() {
   const list = useData<TourList>('/tournaments');
   const [archive, setArchive] = useState(false);
   const visible = list.data?.filter(tour => archive || tour.status !== 'ARCHIVED');
-  return <><Head kicker="СОРЕВНОВАНИЯ" title="Турниры" description="Сетки, расписания и результаты." actions={newTournament}/>
+  return <><Head kicker="СОРЕВНОВАНИЯ" title="Турниры" description="Сетки, расписания и результаты." actions={<>{newTournament}<Link className="button secondary" to="/cube-races">Гонка кубиков 3×3</Link></>}/>
     <ErrorNotice>{list.error}</ErrorNotice><div className="filters"><label className="check-label">
       <input type="checkbox" checked={archive} onChange={e => setArchive(e.target.checked)}/>Показать архив</label></div>
     {list.loading && !list.data ? <Loading/> : visible?.length ? <div className="panel list">
