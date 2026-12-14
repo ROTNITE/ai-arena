@@ -2,7 +2,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {ArenaError,type Arena} from './arena.js';
 import type {Store} from '../db/store.js';
 import type {ArenaDesktop} from '../transport/desktop.js';
-import {CubePacing,cubeRate} from './cube-pacing.js';
+import {CubePacing,cubeRate,createCubeCooldowns} from './cube-pacing.js';
 import type {TraceInput} from '../../../../packages/shared/src/desktop-trace.js';
 import type {ChatApis} from '../transport/chat-api.js';
 import {apiProfile} from '../../../../packages/shared/src/chat-profiles.js';
@@ -15,6 +15,7 @@ const code=(e:unknown)=>typeof e==='object'&&e!==null&&'code' in e&&typeof e.cod
 const apiFor=(entrant:CubeEntrant)=>apiProfile({chatProfileId:entrant.profileId});
 export class CubeRaces{
  private job?:Job;
+ private readonly cooldowns=createCubeCooldowns();
  private readonly supported:boolean;
  constructor(private readonly store:Store,private readonly arena:Arena,private readonly desktop:ArenaDesktop|undefined,private readonly apis:ChatApis,private readonly reserve:()=>()=>void){
   this.supported=Number(store.db.prepare('PRAGMA user_version').get()?.user_version)>=7;
@@ -74,7 +75,7 @@ export class CubeRaces{
     if(race.entrants.some(e=>e.modelId&&!available.has(e.modelId)))throw new ArenaError(422,'CUBE_MODEL_UNAVAILABLE','Выбранная модель недоступна в Arena Desktop.');
    }
    controller.signal.throwIfAborted();race.status='running';this.save(race);
-   const pacing=new CubePacing(race.settings?.parallel??race.entrants.length,race.settings?.pacingMs??0);
+   const pacing=new CubePacing(race.settings?.parallel??race.entrants.length,race.settings?.pacingMs??0,this.cooldowns);
    const unavailable=new Map<string,string>();
    for(let index=1;index<=(race.format==='ao5'?5:1);index++){
     controller.signal.throwIfAborted();
@@ -88,14 +89,14 @@ export class CubeRaces{
     // Each lane is independent; v2 excludes local queue and cooldown from its active clock.
     const results=await Promise.allSettled(round.lanes.map((lane,i)=>{
      const entrant=race.entrants[i],blocked=unavailable.get(entrant.id);
-     if(blocked||pacing.blocked(entrant.id,!!entrant.modelId)){lane.status='error';lane.phase='done';lane.errorCode=blocked??'DESKTOP_RATE_LIMIT';return Promise.resolve();}
+     if(blocked){lane.status='error';lane.phase='done';lane.errorCode=blocked;return Promise.resolve();}
      return this.solve(job,round,lane,entrant,start,limit,deadline,signal,account,pacing);
     }));
     round.finishedAt=Date.now();this.save(race);
     if(results.some(r=>r.status==='rejected')){race.errorCode??='CUBE_LANE_ERROR';controller.abort()}
     controller.signal.throwIfAborted();
     for(const lane of round.lanes)if(lane.status==='error'){unavailable.set(lane.participantId,lane.errorCode??'TRANSPORT_ERROR');race.errorCode??=lane.errorCode??'TRANSPORT_ERROR';}
-    if(race.entrants.every(e=>unavailable.has(e.id)||pacing.blocked(e.id,!!e.modelId)))break;
+    if(race.entrants.every(e=>unavailable.has(e.id)||pacing.blocked(e.modelId??e.id,!!e.modelId)))break;
    }
    race.status=race.errorCode?'interrupted':'completed';
   }catch(e){race.status=job.stopRequested?'cancelled':'interrupted';if(!job.stopRequested)race.errorCode??=code(e)}
@@ -109,6 +110,7 @@ export class CubeRaces{
  }
  private async solve(job:Job,round:CubeRound,lane:CubeLane,entrant:CubeEntrant,start:number,limit:number,deadline:AbortSignal,signal:AbortSignal,account:string|null|undefined,pacing:CubePacing){
   const {race,controller}=job,cube=cubeFromBoard(round.initial),settings=race.settings;
+  const rateKey=entrant.modelId??entrant.id;
   const modern=!!settings,desktop=!!entrant.modelId;
   let chatId=randomUUID(),charged=0,invalid=false,consecutiveTimeouts=0,feedback:string|undefined;
   const history:{prompt:string;answer:string}[]=[];
@@ -125,7 +127,7 @@ export class CubeRaces{
    while(lane.requests<cubeMaxRequests&&lane.moves.length<cubeMaxMoves){
     signal.throwIfAborted();if(remaining()<=0){dnf('TIME_LIMIT');return}
     phase('queued');
-    const release=await pacing.acquire(entrant.id,desktop,signal,until=>phase(until?'cooldown':'queued',until));
+    const release=await pacing.acquire(rateKey,desktop,signal,until=>phase(until?'cooldown':'queued',until));
     const available=remaining();
     if(available<=0){release();dnf('TIME_LIMIT');return}
     const started=performance.now(),requestMs=Math.max(1,Math.floor(Math.min(available,settings?settings.requestSeconds*1000:available)));
@@ -181,8 +183,8 @@ export class CubeRaces{
     if(error){
      const rate=cubeRate(error),errorCode=code(error);
      if(rate){
-      const retry=pacing.rate(entrant.id,rate,lane.rateRetries??0);
-      lane.rateScope=rate.scope;lane.lastIssue='DESKTOP_RATE_LIMIT';lane.rateRetries=(lane.rateRetries??0)+1;
+      const retry=pacing.rate(rateKey,rate,lane.rateRetries??0);
+      lane.rateScope=rate.scope;lane.rateUntil=retry.until;lane.lastIssue='DESKTOP_RATE_LIMIT';lane.rateRetries=(lane.rateRetries??0)+1;
       if(retry.retry&&!deadline.aborted&&remaining()>0&&lane.requests<cubeMaxRequests){
        // The same account/model must wait. No rapid retry and no substitution.
        feedback='Previous request was rate-limited; use the current state and return a short batch.';
@@ -205,7 +207,7 @@ export class CubeRaces{
      // hammering the provider. All other transport failures are also isolated.
      fail(errorCode);return;
     }
-    if(deadline.aborted||(modern?charged>limit:performance.now()-start>=limit)){dnf('TIME_LIMIT');return}
+    if(deadline.aborted||(modern?charged>=limit:performance.now()-start>=limit)){dnf('TIME_LIMIT');return}
     phase('checking');
     const moves=reply===undefined?null:modern?parseFastCubeReply(reply,id,maxMoves):parseCubeReply(reply,id);
     if(!moves||moves.length>cubeMaxMoves-lane.moves.length){
@@ -228,7 +230,7 @@ export class CubeRaces{
   }catch(e){
    if(controller.signal.aborted)lane.status='cancelled';
    else if(deadline.aborted||remaining()<=0)dnf('TIME_LIMIT');
-   else fail(code(e));
+   else {const rate=cubeRate(e);if(rate){lane.rateScope=rate.scope;lane.rateUntil=rate.seconds?Date.now()+rate.seconds*1000:undefined;}fail(code(e));}
   }finally{
    if(modern){lane.phase='done';delete lane.activeSince;delete lane.retryAt}
    this.save(race);

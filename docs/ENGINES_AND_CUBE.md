@@ -75,7 +75,7 @@ Each lane has a 5–120 s configurable request cap; after a confirmed stop, retr
 Three consecutive generation deadlines or exhaustion of active time produce DNF.
 Rate limits are not model failures: honor provider Retry-After, use conservative bounded backoff
 when absent, no automatic retry for a daily limit, and at most two retries per participant.
-Model-scoped limits do not block unrelated models; account/modality/unknown scopes pace Desktop
+Cooldowns are retained between races in the running server (a restart does not reconstruct them). Model-scoped limits do not block unrelated models; account/modality/unknown scopes pace Desktop
 dispatch globally. Other in-flight lanes may finish. A persistent transport error excludes that lane
 from subsequent attempts; the race retains all available results and does not award final ranks.
 The scheduler cannot remove provider-side quotas, internal queues or verify real-world reasoning speed.
