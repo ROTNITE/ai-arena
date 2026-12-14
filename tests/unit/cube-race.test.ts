@@ -1,6 +1,6 @@
 import {expect,test} from 'vitest';
 import {Cube,FACE_IDS,inverse} from '../../packages/core/src/cubic-engine.js';
-import {cubeScramble,cubeFromMoves,cubeFromBoard,cubeFacelets,cubePrompt,parseCubeReply,cubeFastPrompt,parseFastCubeReply,cubeDifficulties,cubeBatchLimit,cubeSettingsSchema,cubeConfigSchema,cubeStandings,type CubeRace,type CubeLane} from '../../packages/core/src/cube-race.js';
+import {cubeScramble,cubeFromMoves,cubeFromBoard,cubeFacelets,cubePrompt,parseCubeReply,cubeFastPrompt,cubeSoloPrompt,cubeElapsedMs,cubeReplayMoveCount,parseFastCubeReply,cubeDifficulties,cubeBatchLimit,cubeSettingsSchema,cubeConfigSchema,cubeStandings,type CubeRace,type CubeLane} from '../../packages/core/src/cube-race.js';
 test('CUBIC preserves every face and color for 1000 seeded scrambles, clone and exact inverse',()=>{
  const seen=new Set<string>(),solved=new Cube().snapshot();
  for(let i=0;i<1000;i++){
@@ -73,4 +73,32 @@ test('fewest moves ranks by actual turns, not speed, and shares equal ranks',()=
  const lanes=entrants.map((p,i)=>({participantId:p.id,status:i===3?'dnf':'solved',board:[],progress:54,moves:Array([10,4,4,2][i]).fill('U'),requests:1,invalidReplies:0,timeMs:[100,1000,2000,undefined][i]}) as CubeLane);
  const race={format:'single' as const,status:'completed' as const,entrants,rounds:[{index:1,initial:[],lanes}],settings:cubeSettingsSchema.parse({mode:'fewest'})};
  const rows=cubeStandings(race);expect(rows.map(r=>r.participantId)).toEqual(['slow','tie','fast','dnf']);expect(rows.map(r=>r.rank)).toEqual([1,1,3,null]);expect(rows.map(r=>r.bestMoves)).toEqual([4,4,10,null]);
+});
+
+test('solo admits exactly one participant, stores a null total limit, and preserves competition validation',()=>{
+ const first='550e8400-e29b-41d4-a716-446655440000',second='550e8400-e29b-41d4-a716-446655440001';
+ const cfg={title:'Solo',participantIds:[first],format:'single',limitSeconds:null,settings:{mode:'solo'}};
+ expect(cubeConfigSchema.parse(cfg)).toMatchObject({limitSeconds:null,settings:{mode:'solo'}});
+ expect(cubeConfigSchema.parse({...cfg,limitSeconds:600}).limitSeconds).toBeNull();
+ expect(cubeConfigSchema.safeParse({...cfg,format:'ao5'}).success).toBe(false);
+ expect(cubeConfigSchema.safeParse({...cfg,participantIds:[first,second]}).success).toBe(false);
+ expect(cubeConfigSchema.safeParse({...cfg,settings:{mode:'step'},limitSeconds:120}).success).toBe(false);
+ expect(cubeConfigSchema.safeParse({...cfg,participantIds:[first,second],settings:{mode:'step'}}).success).toBe(false);
+ expect(cubeConfigSchema.safeParse({...cfg,participantIds:[first,second],settings:{mode:'step'},limitSeconds:120}).success).toBe(true);
+ const rows=cubeStandings({format:'single',status:'completed',entrants:[{id:first,displayName:'Solo'}],settings:cubeSettingsSchema.parse({mode:'solo'}),rounds:[{index:1,initial:[],lanes:[{participantId:first,status:'solved',board:[],progress:54,moves:['R'],requests:1,invalidReplies:0,timeMs:1000}]}]});
+ expect(rows[0]).toMatchObject({solved:1,bestMs:1000,rank:null});
+});
+test('solo prompt contains elapsed time instead of deadlines and full timeline retains idle intervals',()=>{
+ const cube=cubeFromMoves(cubeScramble('solo-secret',1,2)),id='550e8400-e29b-41d4-a716-446655440000';
+ const prompt=cubeSoloPrompt(cube,id,712345,Array(501).fill('U'),'Change strategy');
+ expect(prompt).toContain('ELAPSED_MS: 712345');
+ expect(prompt).toContain('TOTAL_APPLIED_MOVES: 501');
+ expect(prompt).toContain('FACELETS: '+JSON.stringify(cubeFacelets(cube)));
+ expect(prompt).not.toMatch(/REMAINING_MS|REMAINING_MOVES|REQUEST_DEADLINE_MS|solo-secret/);
+ expect(cubeBatchLimit('solo')).toBe(80);
+ expect(cubeElapsedMs({elapsedMs:610000,elapsedSince:1000},6000)).toBe(615000);
+ expect(cubeElapsedMs({elapsedMs:610000},999999)).toBe(610000);
+ const points=[{atMs:4000,moveCount:20},{atMs:12000,moveCount:40},{atMs:12000,moveCount:45},{atMs:900000,moveCount:501}];
+ expect([0,3999,4000,11999,12000,899999,900000,999999].map(t=>cubeReplayMoveCount(points,t))).toEqual([0,0,20,20,45,45,501,501]);
+ expect(cubeReplayMoveCount([],999999)).toBe(0);
 });

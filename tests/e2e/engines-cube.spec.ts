@@ -94,3 +94,56 @@ test('saved account limit leaves draft intact; availability recheck uses telemet
   expect(mock.turns).toHaveLength(3);await expect(page.locator('.lane-solved')).toHaveCount(2);
  }finally{await page.close();await ctx.app.close();await mock.close()}
 });
+
+test('single model unlimited UI records the whole attempt and fullscreen timer and position are independently hideable',async({page})=>{
+ const seed='browser-solo-recording',moves=cubeScramble(seed,1,2).toReversed().map(inverse);
+ let finish:(()=>void)|undefined;
+ const mock=await fakeDesktop((res,send)=>{finish=()=>done(res,send,'DECISION_ID: '+decisionId(send)+'\nMOVES: '+moves.join(' '))});
+ const ctx=createServer({store:openStore(':memory:'),desktop:new ArenaDesktop(mock.port)});
+ try{
+  await ctx.autoplay.sync();
+  const address=await ctx.app.listen({port:0,host:'127.0.0.1'});
+  await page.goto(address+'/cube-races');
+  await page.getByLabel('Участников одновременно').selectOption('1');
+  await expect(page.getByLabel('Дисциплина',{exact:true})).toHaveValue('solo');
+  await expect(page.getByLabel('Формат',{exact:true})).toBeDisabled();
+  await expect(page.getByLabel('Дедлайн одного запроса')).toHaveCount(0);
+  await expect(page.getByLabel('Активное время сборки, с')).toHaveCount(0);
+  await page.getByLabel('Seed (необязательно)').fill(seed);
+  await page.locator('.cube-roster-item input').first().check();
+  await page.getByRole('button',{name:'Создать сборку',exact:true}).click();
+  await page.getByRole('button',{name:'Запустить сборку',exact:true}).click();
+  await expect.poll(()=>mock.turns.length,{timeout:8000}).toBe(1);
+  await page.getByRole('button',{name:'Доска на весь экран'}).click();
+  const focus=page.locator('.board-focus.focused'),clock=focus.locator('.cube-focus-clock');
+  await expect(focus).toBeVisible();await expect(clock).toBeVisible();
+  await expect(focus.getByLabel('Позиция кубика',{exact:true})).toBeVisible();
+  const before=await clock.textContent();
+  await expect.poll(()=>clock.textContent()).not.toBe(before);
+  await focus.getByRole('button',{name:'Скрыть время'}).click();
+  await expect(clock).toHaveCount(0);
+  await expect(focus.locator('.cube-net')).toBeVisible();
+  await focus.getByRole('button',{name:'Скрыть позицию'}).click();
+  await expect(focus.locator('.cube-net')).toBeHidden();
+  await expect(focus.getByLabel('Позиция кубика',{exact:true})).toHaveCount(0);
+  await expect(focus.locator('canvas')).toBeVisible();
+  await focus.getByRole('button',{name:'Показать время'}).click();
+  await expect(clock).toBeVisible();
+  await focus.getByRole('button',{name:'Показать позицию'}).click();
+  await expect(focus.locator('.cube-net')).toBeVisible();
+  finish!();
+  const id=page.url().split('/').at(-1)!;
+  await expect.poll(()=>ctx.cubeRaces.get(id).status,{timeout:8000}).toBe('completed');
+  await expect(focus.locator('.cube-focus-hud')).toContainText('54/54');
+  await focus.getByRole('button',{name:'Выйти из полноэкранного режима'}).click();
+  await expect(page.getByRole('heading',{name:'Результат одиночной сборки'})).toBeVisible();
+  await expect(page.getByText(/Запись в реальном времени/)).toBeVisible();
+  const slider=page.getByRole('slider',{name:'Время записи'});
+  await slider.focus();await slider.press('Home');await expect(slider).toHaveValue('0');
+  await page.getByRole('button',{name:'Воспроизвести запись 1×',exact:true}).click();
+  const duration=ctx.cubeRaces.get(id).rounds[0].lanes[0].elapsedMs!;
+  await expect.poll(async()=>Number(await slider.inputValue()),{timeout:duration+4000}).toBe(duration);
+  await page.reload();await expect(page.getByText(/Запись в реальном времени/)).toBeVisible();
+  await expect(page.getByRole('slider',{name:'Время записи'})).toHaveValue(String(duration));
+ }finally{await page.close();await ctx.app.close();await mock.close()}
+}, {timeout:45000});

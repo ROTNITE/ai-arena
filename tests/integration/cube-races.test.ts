@@ -7,7 +7,7 @@ import {openStore} from '../../apps/server/src/db/store.js';
 import {ArenaDesktop} from '../../apps/server/src/transport/desktop.js';
 import {ChatApis} from '../../apps/server/src/transport/chat-api.js';
 import {chatProfiles} from '../../packages/shared/src/chat-profiles.js';
-import {cubeScramble,cubeFromMoves,cubeFromBoard,cubeFacelets,type CubeRace,type CubeStanding} from '../../packages/core/src/cube-race.js';
+import {cubeScramble,cubeFromMoves,cubeFromBoard,cubeFacelets,cubeElapsedMs,cubeReplayMoveCount,type CubeRace,type CubeStanding} from '../../packages/core/src/cube-race.js';
 import {inverse} from '../../packages/core/src/cubic-engine.js';
 import {fakeDesktop,done,event,decisionId,type Send} from '../fixtures/arena-desktop-mock.js';
 import type {ServerResponse} from 'node:http';
@@ -427,3 +427,105 @@ test('successful chess evidence does not remove daily, model or unknown restrict
   }finally{await ctx.app.close();await mock.close()}
  }
 },30000);
+
+const soloSettings={mode:'solo',difficulty:2,requestSeconds:5,parallel:1,pacingMs:500};
+test('solo exceeds 24 requests and 400 moves, honors no five-second game deadline, and stores the complete elapsed timeline',async()=>{
+ const seed='solo-long-solve',scramble=cubeScramble(seed,1,2),finish=scramble.toReversed().map(inverse);
+ const face=['R','U','F','D','L','B'].find(f=>[1,2,3,4].every(n=>!cubeFromMoves([...scramble,...Array(n).fill(f)]).solved()))!;
+ expect(face).toBeDefined();
+ const repeat=Array(20).fill(face);
+ const mock=await fakeDesktop((res,send,index)=>{
+  const moves=index<25?repeat:finish;
+  if(index===0)setTimeout(()=>done(res,send,fastReply(send,moves)),5300);
+  else done(res,send,fastReply(send,moves));
+ });
+ const directory=mkdtempSync(join(tmpdir(),'cube-solo-long-')),dbPath=join(directory,'arena.sqlite');
+ const ctx=createServer({store:openStore(dbPath),desktop:new ArenaDesktop(mock.port)});
+ try{
+  const p=await ctx.autoplay.sync(),race=ctx.cubeRaces.create({title:'Unlimited',participantIds:p.ids.slice(0,1),format:'single',limitSeconds:null,seed,settings:soloSettings});
+  expect(race).toMatchObject({limitSeconds:null,rulesVersion:'cubic-solo-v1'});
+  ctx.cubeRaces.start(race.id);
+  await expect.poll(()=>ctx.cubeRaces.get(race.id).status,{timeout:27000}).toBe('completed');
+  const result=ctx.cubeRaces.get(race.id),lane=result.rounds[0].lanes[0];
+  expect(lane).toMatchObject({status:'solved',requests:26,progress:54,invalidReplies:0,timeouts:0});
+  expect(lane.moves).toEqual([...Array.from({length:25},()=>repeat).flat(),...finish]);
+  expect(lane.moves.length).toBeGreaterThan(400);
+  expect(lane.elapsedMs).toBeGreaterThan(5300);expect(lane.timeMs).toBe(lane.elapsedMs);
+  expect(lane.elapsedSince).toBeUndefined();expect(lane.timeline).toHaveLength(26);
+  expect(lane.timeline![0].atMs).toBeGreaterThanOrEqual(5200);
+  expect(lane.timeline!.slice(0,25).map(p=>p.moveCount)).toEqual(Array.from({length:25},(_,i)=>(i+1)*20));
+  expect(lane.timeline!.every((p,i,all)=>!i||p.atMs>=all[i-1].atMs)).toBe(true);
+  expect(cubeReplayMoveCount(lane.timeline!,lane.elapsedMs!)).toBe(lane.moves.length);
+  expect(result.standings[0]).toMatchObject({solved:1,rank:null});
+  expect(mock.stops).toHaveLength(0);expect(mock.turns).toHaveLength(26);
+  expect(mock.turns.every(t=>!t.message.includes('REMAINING_MS')&&!t.message.includes('REQUEST_DEADLINE_MS')&&!t.message.includes(seed))).toBe(true);
+  expect(mock.turns[25].message).toContain('TOTAL_APPLIED_MOVES: 500');
+  await ctx.app.close();
+  const reopened=createServer({store:openStore(dbPath)});
+  try{expect(reopened.cubeRaces.get(race.id)).toEqual(result)}finally{await reopened.app.close()}
+ }finally{await ctx.app.close().catch(()=>{});await mock.close();rmSync(directory,{recursive:true,force:true})}
+},35000);
+
+test('stop and resume the same solo state after restart: time freezes, new isolated chat, full history remains',async()=>{
+ const seed='solo-resume',scramble=cubeScramble(seed,1,2);
+ const firstMove=['R','U','F','D','L','B'].find(m=>!cubeFromMoves([...scramble,m]).solved())!;
+ const finish=[...scramble,firstMove].toReversed().map(inverse);
+ const mock=await fakeDesktop((res,send,index)=>{
+  if(index===0)done(res,send,fastReply(send,[firstMove]));
+  else if(index===1)event(res,{type:'reasoning',text:'Still thinking'});
+  else done(res,send,fastReply(send,[...finish,'R'])); // extra turn after first solved state must not be applied
+ });
+ const directory=mkdtempSync(join(tmpdir(),'cube-solo-resume-')),dbPath=join(directory,'arena.sqlite');
+ const ctx=createServer({store:openStore(dbPath),desktop:new ArenaDesktop(mock.port)});
+ try{
+  const p=await ctx.autoplay.sync(),race=ctx.cubeRaces.create({title:'Resume solo',participantIds:p.ids.slice(0,1),format:'single',seed,settings:soloSettings});
+  ctx.cubeRaces.start(race.id);
+  await expect.poll(()=>mock.turns.length,{timeout:6000}).toBe(2);
+  ctx.cubeRaces.stop(race.id);
+  await expect.poll(()=>ctx.cubeRaces.get(race.id).status,{timeout:6000}).toBe('cancelled');
+  const saved=ctx.cubeRaces.get(race.id),stopped=saved.rounds[0].lanes[0];
+  expect(stopped).toMatchObject({status:'cancelled',moves:[firstMove],requests:2});
+  expect(stopped.elapsedSince).toBeUndefined();expect(stopped.timeline).toHaveLength(1);
+  expect(mock.stops).toHaveLength(1);
+  await ctx.app.close();
+  const reopened=createServer({store:openStore(dbPath),desktop:new ArenaDesktop(mock.port)});
+  try{
+   await new Promise(r=>setTimeout(r,1000));
+   const idle=reopened.cubeRaces.get(race.id);
+   expect(cubeElapsedMs(idle.rounds[0].lanes[0])).toBe(stopped.elapsedMs);
+   reopened.cubeRaces.start(race.id);
+   await expect.poll(()=>reopened.cubeRaces.get(race.id).status,{timeout:8000}).toBe('completed');
+   const result=reopened.cubeRaces.get(race.id),lane=result.rounds[0].lanes[0];
+   expect(result.rounds).toHaveLength(1);
+   expect(result.rounds[0].initial).toEqual(saved.rounds[0].initial);
+   expect(lane.status).toBe('solved');expect(lane.progress).toBe(54);expect(lane.requests).toBe(3);
+   expect(lane.moves[0]).toBe(firstMove);expect(cubeFromMoves([...scramble,...lane.moves]).solved()).toBe(true);
+   expect(lane.timeline![0]).toEqual(stopped.timeline![0]);expect(lane.timeline).toHaveLength(2);
+   expect(lane.elapsedMs).toBeGreaterThanOrEqual(stopped.elapsedMs!);
+   expect(lane.timeMs).toBe(lane.elapsedMs);
+   expect(mock.turns[2].chat_id).not.toBe(mock.turns[1].chat_id);
+   expect(mock.turns[2].message).toContain('FACELETS: '+JSON.stringify(cubeFacelets(cubeFromMoves([...scramble,firstMove]))));
+   expect(mock.turns[2].message).toContain('TOTAL_APPLIED_MOVES: 1');
+   expect(result.standings[0].rank).toBeNull();
+  }finally{await reopened.app.close()}
+ }finally{await ctx.app.close().catch(()=>{});await mock.close();rmSync(directory,{recursive:true,force:true})}
+},20000);
+
+test('consecutive malformed solo replies pause safely rather than DNF; resume permits a valid batch',async()=>{
+ const seed='solo-invalid',moves=cubeScramble(seed,1,2).toReversed().map(inverse);
+ const mock=await fakeDesktop((res,send,index)=>done(res,send,index<3?'not a valid move':fastReply(send,moves)));
+ const ctx=createServer({store:openStore(':memory:'),desktop:new ArenaDesktop(mock.port)});
+ try{
+  const p=await ctx.autoplay.sync(),race=ctx.cubeRaces.create({title:'Invalid then resume',participantIds:p.ids.slice(0,1),format:'single',seed,settings:soloSettings});
+  ctx.cubeRaces.start(race.id);
+  await expect.poll(()=>ctx.cubeRaces.get(race.id).status,{timeout:8000}).toBe('interrupted');
+  const stopped=ctx.cubeRaces.get(race.id).rounds[0].lanes[0];
+  expect(stopped).toMatchObject({status:'error',errorCode:'INVALID_REPLY',requests:3,invalidReplies:3,moves:[]});
+  expect(stopped.timeline).toEqual([]);
+  ctx.cubeRaces.start(race.id);
+  await expect.poll(()=>ctx.cubeRaces.get(race.id).status,{timeout:8000}).toBe('completed');
+  const lane=ctx.cubeRaces.get(race.id).rounds[0].lanes[0];
+  expect(lane).toMatchObject({status:'solved',requests:4,invalidReplies:3,progress:54});
+  expect(lane.timeline).toHaveLength(1);
+ }finally{await ctx.app.close();await mock.close()}
+},18000);
