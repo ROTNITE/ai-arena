@@ -18,7 +18,8 @@ export async function runEngineTurn(arena:Arena,matchId:string,signal:AbortSigna
   signal.throwIfAborted();let action:unknown;
   const legal=games[profile.game].getLegalActions(state,actor).choices??[];
   if(profile.game==='chess'){
-    action=mistakeChoice(state,profile,decisionId);
+    // The agreed-draw decision is not a UCI board move. Never send it to Stockfish.
+    action=legal.find(a=>(a as {type:string}).type==='decline_draw')??mistakeChoice(state,profile,decisionId);
     if(!action){
       const chess=state as GameState&{initialFen:string;moves:{from:string;to:string;promotion?:string}[]};
       const clock=turn.clock;

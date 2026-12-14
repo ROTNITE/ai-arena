@@ -110,7 +110,7 @@ export class Stockfish {
     try{
       await this.open();signal.throwIfAborted();
       await this.read(['ucinewgame','setoption name UCI_LimitStrength value false','setoption name Skill Level value '+Math.max(0,Math.min(20,Math.trunc(skill))),'isready'],/^readyok$/,1600);
-      const lines=await this.read([command,'go movetime '+Math.max(1,Math.trunc(ms))],/^bestmove\\s/,ms+2000,true);
+      const lines=await this.read([command,'go movetime '+Math.max(1,Math.trunc(ms))],/^bestmove\s/,ms+2000,true);
       signal.throwIfAborted();const best=lines.findLast(line=>line.startsWith('bestmove '))?.split(' ')[1];
       if(!best||!movePattern.test(best))throw new Error('Invalid bestmove');return best;
     }finally{signal.removeEventListener('abort',abort);this.close();}
