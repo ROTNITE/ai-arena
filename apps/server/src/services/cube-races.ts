@@ -7,9 +7,9 @@ import type {TraceInput} from '../../../../packages/shared/src/desktop-trace.js'
 import type {ChatApis} from '../transport/chat-api.js';
 import {apiProfile} from '../../../../packages/shared/src/chat-profiles.js';
 import {modelIdentity} from '../../../../packages/shared/src/model.js';
-import {cubeConfigSchema,cubeRulesVersion,cubeFastRulesVersion,cubeBatchLimit,cubeFastPrompt,parseFastCubeReply,cubeScramble,cubeFromMoves,cubeFromBoard,cubePrompt,parseCubeReply,cubeMaxMoves,cubeMaxRequests,cubeStandings,type CubeRace,type CubeRound,type CubeLane,type CubeEntrant,type CubeLanePhase,type CubeStartCooldown} from '../../../../packages/core/src/cube-race.js';
+import {cubeConfigSchema,cubeRulesVersion,cubeFastRulesVersion,cubeSoloRulesVersion,cubeBatchLimit,cubeFastPrompt,cubeSoloPrompt,parseFastCubeReply,cubeScramble,cubeFromMoves,cubeFromBoard,cubePrompt,parseCubeReply,cubeMaxMoves,cubeMaxRequests,cubeStandings,type CubeRace,type CubeRound,type CubeLane,type CubeEntrant,type CubeLanePhase,type CubeStartCooldown} from '../../../../packages/core/src/cube-race.js';
 
-type Job={race:CubeRace;controller:AbortController;promise:Promise<void>;release:()=>void;stopRequested:boolean};
+type Job={race:CubeRace;controller:AbortController;promise:Promise<void>;release:()=>void;stopRequested:boolean;resume:boolean;clock?:{lane:CubeLane;base:number;start:number}};
 const active=(race:CubeRace)=>race.status==='running'||race.status==='preparing';
 const code=(e:unknown)=>typeof e==='object'&&e!==null&&'code' in e&&typeof e.code==='string'?e.code:'TRANSPORT_ERROR';
 const apiFor=(entrant:CubeEntrant)=>apiProfile({chatProfileId:entrant.profileId});
@@ -49,7 +49,7 @@ export class CubeRaces{
   }
   if(this.supported)for(const row of store.all<{payload:string}>("SELECT payload FROM cube_races WHERE status IN ('running','preparing')")){
    const race=JSON.parse(row.payload) as CubeRace;race.status='interrupted';race.errorCode='SERVER_RESTART';
-   for(const round of race.rounds){for(const lane of round.lanes)if(lane.status==='solving'||lane.status==='waiting'){lane.status='cancelled';lane.phase='done';delete lane.activeSince;delete lane.retryAt;}if(round.startedAt&&!round.finishedAt)round.finishedAt=Date.now();}
+   for(const round of race.rounds){for(const lane of round.lanes)if(lane.status==='solving'||lane.status==='waiting'){lane.status='cancelled';lane.phase='done';delete lane.activeSince;delete lane.retryAt;delete lane.elapsedSince;}if(round.startedAt&&!round.finishedAt)round.finishedAt=Date.now();}
    this.save(race);
   }
  }
@@ -59,7 +59,9 @@ export class CubeRaces{
   if(!row)throw new ArenaError(404,'CUBE_NOT_FOUND','Гонка не найдена.');
   return JSON.parse(row.payload) as CubeRace;
  }
- private save(race:CubeRace){this.store.run('INSERT INTO cube_races(id,created_at,status,payload) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,payload=excluded.payload',race.id,race.createdAt,race.status,JSON.stringify(race))}
+ private save(race:CubeRace){
+  if(this.job?.race===race&&this.job.clock){const {lane,base,start}=this.job.clock;lane.elapsedMs=Math.max(lane.elapsedMs??0,Math.floor(base+performance.now()-start));lane.elapsedSince=Date.now();}
+  this.store.run('INSERT INTO cube_races(id,created_at,status,payload) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,payload=excluded.payload',race.id,race.createdAt,race.status,JSON.stringify(race))}
  private accountKey(account:string|null|undefined){return account?createHash('sha256').update(account).digest('hex'):undefined}
  // A real successful later text request is evidence, not permission to
  // ignore an active 429. Never clear model, daily, modality or unknown limits.
@@ -76,7 +78,7 @@ export class CubeRaces{
  }
  async refreshLimits(id:string){
   const race=this.read(id),current=this.cooldowns.account;
-  if(race.status!=='draft'||this.job||!current||current.until<=Date.now()||!this.desktop||!race.entrants.some(e=>e.modelId))return this.view(race);
+  if((race.status!=='draft'&&!this.resumable(race))||this.job||!current||current.until<=Date.now()||!this.desktop||!race.entrants.some(e=>e.modelId))return this.view(race);
   const signal=AbortSignal.timeout(10000);
   try{
    const account=(await this.desktop.checkSession(signal)).current_account_id;
@@ -87,6 +89,7 @@ export class CubeRaces{
   }catch{/* An unsupported or unavailable status endpoint never clears a block. */}
   return this.get(id);
  }
+ private resumable(race:CubeRace){return race.settings?.mode==='solo'&&['interrupted','cancelled'].includes(race.status)&&race.rounds[0]?.lanes[0]?.status!=='solved'}
  private startCooldowns(race:CubeRace):CubeStartCooldown[]{
   const now=Date.now();
   return race.entrants.flatMap(e=>{
@@ -96,7 +99,7 @@ export class CubeRaces{
  }
  private view(race:CubeRace){
   const copy=structuredClone(race);if(active(copy)||copy.status==='draft')delete copy.seed;
-  return {...copy,standings:cubeStandings(copy),...(copy.status==='draft'?{startCooldowns:this.startCooldowns(copy)}:{})};
+  return {...copy,standings:cubeStandings(copy),...(copy.status==='draft'||this.resumable(copy)?{startCooldowns:this.startCooldowns(copy)}:{})};
  }
  list(){this.ensure();return this.store.all<{payload:string}>('SELECT payload FROM cube_races ORDER BY created_at DESC,id LIMIT 100').map(row=>{
   const r=JSON.parse(row.payload) as CubeRace;
@@ -110,12 +113,13 @@ export class CubeRaces{
   if(new Set(people.map(modelIdentity)).size!==people.length)throw new ArenaError(422,'CUBE_DUPLICATE','Одна модель не может занимать два места.');
   const entrants=people.map(p=>({id:p.id,displayName:p.displayName,modelId:p.desktopModelId,profileId:apiProfile(p)?.id,color:p.color}));
   const seed=cfg.seed??randomUUID();
-  const race:CubeRace={id:randomUUID(),title:cfg.title,format:cfg.format,limitSeconds:cfg.limitSeconds,seed,seedHash:createHash('sha256').update(seed).digest('hex'),status:'draft',createdAt:Date.now(),rulesVersion:cfg.settings?cubeFastRulesVersion:cubeRulesVersion,entrants,rounds:[],...(cfg.settings?{settings:cfg.settings}:{})};
+  const race:CubeRace={id:randomUUID(),title:cfg.title,format:cfg.format,limitSeconds:cfg.limitSeconds,seed,seedHash:createHash('sha256').update(seed).digest('hex'),status:'draft',createdAt:Date.now(),rulesVersion:cfg.settings?.mode==='solo'?cubeSoloRulesVersion:cfg.settings?cubeFastRulesVersion:cubeRulesVersion,entrants,rounds:[],...(cfg.settings?{settings:cfg.settings}:{})};
   this.save(race);return this.view(race);
  }
  start(id:string,consent=false){
   const race=this.read(id);
-  if(this.job||race.status!=='draft')throw new ArenaError(409,'CUBE_STATE','Можно запустить только одну новую гонку. Повторите эксперимент в новой гонке.');
+  const resume=this.resumable(race);
+  if(this.job||race.status!=='draft'&&!resume)throw new ArenaError(409,'CUBE_STATE','Можно запустить новую гонку или продолжить остановленную одиночную сборку.');
   if(race.entrants.some(e=>e.modelId)&&!this.desktop)throw new ArenaError(503,'CUBE_DESKTOP','Подключите Arena Desktop.');
   for(const e of race.entrants){if(!e.modelId){const profile=apiFor(e);if(!profile)throw new ArenaError(422,'CUBE_PROFILE','Профиль API больше недоступен.');if(!consent)throw new ArenaError(422,'API_CONSENT','Подтвердите отдельный расход API.');this.apis.verify(profile)}}
   const cooldowns=this.startCooldowns(race);
@@ -124,8 +128,8 @@ export class CubeRaces{
    throw new ArenaError(409,'DESKTOP_COOLDOWN_ACTIVE','Все выбранные модели ограничены сохранённым лимитом Arena Desktop. Запросы не отправлены. Ближайшая разрешённая отправка не ранее '+new Date(until).toISOString()+'. Гонка остаётся черновиком.');
   }
   const release=this.reserve();
-  const job:Job={race,controller:new AbortController(),promise:Promise.resolve(),release,stopRequested:false};
-  this.job=job;race.status='preparing';
+  const job:Job={race,controller:new AbortController(),promise:Promise.resolve(),release,stopRequested:false,resume};
+  this.job=job;race.status='preparing';if(resume)delete race.errorCode;
   try{this.save(race)}catch(e){this.job=undefined;release();throw e}
   job.promise=this.run(job).catch(()=>{/* State persistence can fail only at the storage layer; release is unconditional. */});
   return this.view(race);
@@ -137,7 +141,7 @@ export class CubeRaces{
  async close(){const job=this.job;if(job){job.stopRequested=true;job.controller.abort();await job.promise}}
  private async run(job:Job){
   const {race,controller}=job;
-  let account:string|null|undefined;
+  let account:string|null|undefined,heartbeat:ReturnType<typeof setInterval>|undefined;
   try{
    if(race.entrants.some(e=>e.modelId)){
     const desktop=this.desktop!;account=(await desktop.checkSession(controller.signal,true)).current_account_id;
@@ -147,22 +151,32 @@ export class CubeRaces{
    controller.signal.throwIfAborted();race.status='running';this.save(race);
    const pacing=new CubePacing(race.settings?.parallel??race.entrants.length,race.settings?.pacingMs??0,this.cooldowns);
    const unavailable=new Map<string,string>();
+   const solo=race.settings?.mode==='solo';
    for(let index=1;index<=(race.format==='ao5'?5:1);index++){
     controller.signal.throwIfAborted();
     const cube=cubeFromMoves(cubeScramble(race.seed!,index,race.settings?.difficulty??7)),initial=structuredClone(cube.cubies);
-    const round:CubeRound={index,initial,lanes:race.entrants.map(e=>({participantId:e.id,status:'solving',board:structuredClone(initial),progress:cube.progress(),moves:[],requests:0,invalidReplies:0,...(race.settings?{phase:'queued' as const,activeMs:0,timeouts:0,rateRetries:0}:{})}))};
-    race.rounds.push(round);
-    round.startedAt=Date.now();const start=performance.now(),limit=race.limitSeconds*1000;
+    const existing=solo&&job.resume?race.rounds[0]:undefined;
+    const round:CubeRound=existing??{index,initial,lanes:race.entrants.map(e=>({participantId:e.id,status:'solving',board:structuredClone(initial),progress:cube.progress(),moves:[],requests:0,invalidReplies:0,...(race.settings?{phase:'queued' as const,activeMs:0,timeouts:0,rateRetries:0}:{}),...(solo?{elapsedMs:0,timeline:[]}:{} )}))};
+    if(!existing)race.rounds.push(round);
+    round.startedAt??=Date.now();delete round.finishedAt;
+    const start=performance.now(),limit=solo?Infinity:race.limitSeconds!*1000;
+    if(solo){
+     const lane=round.lanes[0];lane.status='solving';lane.phase='queued';delete lane.errorCode;delete lane.retryAt;
+     job.clock={lane,base:lane.elapsedMs??0,start};
+    }
     const wallLimit=race.settings?limit*race.entrants.length+180000:limit;
-    const deadline=AbortSignal.timeout(wallLimit),signal=AbortSignal.any([controller.signal,deadline]);
+    const deadline=solo?new AbortController().signal:AbortSignal.timeout(wallLimit),signal=AbortSignal.any([controller.signal,deadline]);
     this.save(race);
+    // Checkpoint the wall clock even during a long, silent response.
+    if(solo){heartbeat=setInterval(()=>{try{this.save(race)}catch{race.errorCode='CUBE_STORAGE';controller.abort()}},5000);heartbeat.unref();}
     // Each lane is independent; v2 excludes local queue and cooldown from its active clock.
     const results=await Promise.allSettled(round.lanes.map((lane,i)=>{
      const entrant=race.entrants[i],blocked=unavailable.get(entrant.id);
      if(blocked){lane.status='error';lane.phase='done';lane.errorCode=blocked;return Promise.resolve();}
      return this.solve(job,round,lane,entrant,start,limit,deadline,signal,account,pacing);
     }));
-    round.finishedAt=Date.now();this.save(race);
+    if(heartbeat){clearInterval(heartbeat);heartbeat=undefined;}
+    this.freezeClock(job);round.finishedAt=Date.now();this.save(race);
     if(results.some(r=>r.status==='rejected')){race.errorCode??='CUBE_LANE_ERROR';controller.abort()}
     controller.signal.throwIfAborted();
     for(const lane of round.lanes)if(lane.status==='error'){unavailable.set(lane.participantId,lane.errorCode??'TRANSPORT_ERROR');race.errorCode??=lane.errorCode??'TRANSPORT_ERROR';}
@@ -171,6 +185,8 @@ export class CubeRaces{
    race.status=race.errorCode?'interrupted':'completed';
   }catch(e){race.status=job.stopRequested?'cancelled':'interrupted';if(!job.stopRequested)race.errorCode??=code(e)}
   finally{
+   if(heartbeat)clearInterval(heartbeat);
+   this.freezeClock(job);
    for(const round of race.rounds){
     for(const lane of round.lanes)if(lane.status==='solving'||lane.status==='waiting')lane.status='cancelled';
     if(round.startedAt&&!round.finishedAt)round.finishedAt=Date.now();
@@ -178,14 +194,18 @@ export class CubeRaces{
    try{this.save(race)}finally{this.job=undefined;job.release()}
   }
  }
+ private freezeClock(job:Job){if(job.clock){const {lane,base,start}=job.clock;lane.elapsedMs=lane.status==='solved'&&lane.timeMs!==undefined?lane.timeMs:Math.max(lane.elapsedMs??0,Math.floor(base+performance.now()-start));delete lane.elapsedSince;delete job.clock;}}
  private async solve(job:Job,round:CubeRound,lane:CubeLane,entrant:CubeEntrant,start:number,limit:number,deadline:AbortSignal,signal:AbortSignal,account:string|null|undefined,pacing:CubePacing){
-  const {race,controller}=job,cube=cubeFromBoard(round.initial),settings=race.settings;
+  const {race,controller}=job,cube=cubeFromBoard(lane.board),settings=race.settings;
+  const solo=settings?.mode==='solo';
   const rateKey=entrant.modelId??entrant.id;
   const modern=!!settings,desktop=!!entrant.modelId;
-  let chatId=randomUUID(),charged=0,invalid=false,consecutiveTimeouts=0,transportRetries=0,feedback:string|undefined;
+  let chatId=randomUUID(),charged=lane.activeMs??0,invalid=false,consecutiveInvalid=0,consecutiveTimeouts=0,transportRetries=0,rateAttempts=0,feedback:string|undefined;
   const history:{prompt:string;answer:string}[]=[];
   const seen=new Set([JSON.stringify(cube.net())]);
-  const remaining=()=>Math.max(0,limit-(modern?charged:performance.now()-start));
+  const remaining=()=>solo?Infinity:Math.max(0,limit-(modern?charged:performance.now()-start));
+  const totalElapsed=()=>Math.max(0,Math.floor((job.clock?.base??0)+performance.now()-start));
+  const hasBudget=()=>solo||lane.requests<cubeMaxRequests&&lane.moves.length<cubeMaxMoves;
   const phase=(value:CubeLanePhase,until?:number)=>{
    if(!modern)return;
    if(lane.phase===value&&lane.retryAt===until)return;
@@ -194,20 +214,20 @@ export class CubeRaces{
   const fail=(errorCode:string)=>{lane.status='error';lane.errorCode=errorCode};
   const dnf=(errorCode:string)=>{lane.status='dnf';lane.errorCode=errorCode};
   try{
-   while(lane.requests<cubeMaxRequests&&lane.moves.length<cubeMaxMoves){
+   while(hasBudget()){
     signal.throwIfAborted();if(remaining()<=0){dnf('TIME_LIMIT');return}
     phase('queued');
     const release=await pacing.acquire(rateKey,desktop,signal,until=>phase(until?'cooldown':'queued',until));
     const available=remaining();
     if(available<=0){release();dnf('TIME_LIMIT');return}
-    const started=performance.now(),requestMs=Math.max(1,Math.floor(Math.min(available,settings?settings.requestSeconds*1000:available)));
-    const requestDeadline=AbortSignal.timeout(requestMs),turnSignal=AbortSignal.any([signal,requestDeadline]);
+    const started=performance.now(),requestMs=solo?undefined:Math.max(1,Math.floor(Math.min(available,settings?settings.requestSeconds*1000:available)));
+    const requestDeadline=requestMs===undefined?new AbortController().signal:AbortSignal.timeout(requestMs),turnSignal=AbortSignal.any([signal,requestDeadline]);
     let dispatched=false,httpStatus:number|undefined,terminal=false,providerWaiting=false,providerRateRetry=false,reply:string|undefined,error:unknown,elapsed=0;
-    const id=randomUUID(),short=consecutiveTimeouts>0,maxMoves=Math.min(cubeMaxMoves-lane.moves.length,settings?cubeBatchLimit(settings.mode):80,short&&modern?3:80);
+    const id=randomUUID(),short=consecutiveTimeouts>0,maxMoves=solo?80:Math.min(cubeMaxMoves-lane.moves.length,settings?cubeBatchLimit(settings.mode):80,short&&modern?3:80);
     let prompt='';
     const buildPrompt=()=>{
      const spent=performance.now()-started;
-     prompt=settings?cubeFastPrompt(cube,id,available-spent,cubeMaxMoves-lane.moves.length,requestMs-spent,settings.mode,lane.moves,feedback,short):cubePrompt(cube,id,remaining(),cubeMaxMoves-lane.moves.length,invalid);
+     prompt=solo?cubeSoloPrompt(cube,id,totalElapsed(),lane.moves,feedback):settings?cubeFastPrompt(cube,id,available-spent,cubeMaxMoves-lane.moves.length,requestMs!-spent,settings.mode,lane.moves,feedback,short):cubePrompt(cube,id,remaining(),cubeMaxMoves-lane.moves.length,invalid);
      return prompt;
     };
     const trace=(event:TraceInput)=>{
@@ -238,7 +258,7 @@ export class CubeRaces{
       terminal=true;
       const receivedAccount=await this.desktop!.checkSession(turnSignal);
       if(receivedAccount.current_account_id!==account)throw new ArenaError(409,'DESKTOP_ACCOUNT_CHANGED','Аккаунт изменился во время гонки.');
-     }else reply=await this.apis.play(apiFor(entrant)!,buildPrompt(),modern?history.slice(-2):[],turnSignal,trace,requestMs+1000);
+     }else reply=await this.apis.play(apiFor(entrant)!,buildPrompt(),modern?history.slice(-2):[],turnSignal,trace,requestMs===undefined?undefined:requestMs+1000);
      turnSignal.throwIfAborted();
     }catch(e){error=e}
     finally{
@@ -257,9 +277,9 @@ export class CubeRaces{
     if(error){
      const rate=cubeRate(error),errorCode=code(error);
      if(rate){
-      const retry=pacing.rate(rateKey,rate,(lane.rateRetries??0)+(providerRateRetry?1:0),this.accountKey(account));
+      const retry=pacing.rate(rateKey,rate,(solo?rateAttempts++:lane.rateRetries??0)+(providerRateRetry?1:0),this.accountKey(account));
       lane.rateScope=rate.scope;lane.rateUntil=retry.until;lane.rateOrigin='provider';lane.rateObservedAt=retry.observedAt;lane.rateAccountKey=retry.accountKey;lane.lastIssue='DESKTOP_RATE_LIMIT';lane.rateRetries=(lane.rateRetries??0)+1;
-      if(retry.retry&&!deadline.aborted&&remaining()>0&&lane.requests<cubeMaxRequests){
+      if(retry.retry&&!deadline.aborted&&remaining()>0&&hasBudget()){
        // The same account/model must wait. No rapid retry and no substitution.
        feedback='Previous request was rate-limited; use the current state and return a short batch.';
        phase('cooldown',retry.until);this.save(race);continue;
@@ -281,7 +301,7 @@ export class CubeRaces{
       // Stop was confirmed above. Recover the same state, not a fallback move.
       chatId=randomUUID();history.length=0;feedback='Last request timed out. Return 1–3 moves immediately, not a full analysis.';this.save(race);continue;
      }
-     if(modern&&desktop&&(errorCode==='DESKTOP_BUSY'||errorCode==='DESKTOP_CONTEXT')&&transportRetries<1&&lane.requests<cubeMaxRequests){
+     if(modern&&desktop&&(errorCode==='DESKTOP_BUSY'||errorCode==='DESKTOP_CONTEXT')&&transportRetries<1&&hasBudget()){
       transportRetries++;lane.lastIssue=errorCode;
       if(errorCode==='DESKTOP_CONTEXT'){chatId=randomUUID();history.length=0;}
       feedback='Use only the current authoritative position. Return a short batch.';
@@ -297,20 +317,22 @@ export class CubeRaces{
     if(deadline.aborted||(modern?charged>=limit:performance.now()-start>=limit)){dnf('TIME_LIMIT');return}
     phase('checking');
     const moves=reply===undefined?null:modern?parseFastCubeReply(reply,id,maxMoves):parseCubeReply(reply,id);
-    if(!moves||moves.length>cubeMaxMoves-lane.moves.length){
+    if(!moves||!solo&&moves.length>cubeMaxMoves-lane.moves.length){
      lane.invalidReplies++;lane.lastIssue='INVALID_REPLY';invalid=true;feedback='Invalid reply. Use the exact current decision ID and MOVES line; respect the batch limit.';this.save(race);
-     if(lane.invalidReplies>=2){dnf('INVALID_REPLY');return}
+     if(solo?++consecutiveInvalid>=3:lane.invalidReplies>=2){if(solo)fail('INVALID_REPLY');else dnf('INVALID_REPLY');return}
      continue;
     }
-    invalid=false;consecutiveTimeouts=0;feedback=undefined;
-    for(const move of moves)cube.apply(move);
-    lane.moves.push(...moves);lane.board=structuredClone(cube.cubies);lane.progress=cube.progress();
+    invalid=false;consecutiveInvalid=0;consecutiveTimeouts=0;feedback=undefined;
+    const applied:string[]=[];
+    for(const move of moves){cube.apply(move);applied.push(move);if(solo&&cube.solved())break;}
+    lane.moves.push(...applied);lane.board=structuredClone(cube.cubies);lane.progress=cube.progress();
+    if(solo)(lane.timeline??=[]).push({atMs:totalElapsed(),moveCount:lane.moves.length});
     if(modern){
      const key=JSON.stringify(cube.net());if(seen.has(key))feedback='You returned to an already visited position. Change strategy; do not repeat the same sequence.';
-     seen.add(key);
-     if(!desktop)history.push({prompt,answer:'DECISION_ID: '+id+'\nMOVES: '+moves.join(' ')});
+     seen.add(key);if(seen.size>4096)seen.delete(seen.values().next().value!);
+     if(!desktop){history.push({prompt,answer:'DECISION_ID: '+id+'\nMOVES: '+applied.join(' ')});if(history.length>2)history.shift();}
     }
-    if(cube.solved()){lane.status='solved';lane.timeMs=Math.floor((modern?charged:performance.now()-start)/10)*10;return}
+    if(cube.solved()){lane.status='solved';lane.timeMs=solo?totalElapsed():Math.floor((modern?charged:performance.now()-start)/10)*10;return}
     this.save(race);
    }
    dnf('MOVE_OR_REQUEST_LIMIT');
@@ -326,6 +348,7 @@ export class CubeRaces{
     fail(code(e));
    }
   }finally{
+   if(solo)this.freezeClock(job);
    if(modern){lane.phase='done';delete lane.activeSince;delete lane.retryAt}
    this.save(race);
   }

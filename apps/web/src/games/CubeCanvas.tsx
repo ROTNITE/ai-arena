@@ -1,28 +1,30 @@
 import {useEffect,useRef} from 'react';
 import {Cube,Renderer,parse,type Cubie} from '../../../../packages/core/src/cubic-engine.js';
 
-export function CubeCanvas({initial,moves,label}:{initial:Cubie[];moves:string[];label:string}){
+export function CubeCanvas({initial,moves,label,immediate=false}:{initial:Cubie[];moves:string[];label:string;immediate?:boolean}){
  const canvas=useRef<HTMLCanvasElement>(null),target=useRef(moves),renderer=useRef<Renderer|null>(null);
+ const instant=useRef(immediate);
  const start=useRef(initial),drag=useRef<{x:number;y:number}|null>(null);
- useEffect(()=>{target.current=moves},[moves]);
+ useEffect(()=>{target.current=moves;instant.current=immediate},[moves,immediate]);
  useEffect(()=>{
   const el=canvas.current;if(!el)return;
   const cube=new Cube();cube.cubies=structuredClone(start.current);
   const view=new Renderer(el,cube);renderer.current=view;
   const reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let applied:string[]=[],animation:{move:string;since:number}|null=null,frame=0,last=0;
+  let applied:string[]=[],animation:{move:string;since:number}|null=null,frame=0,last=0,previous:string[]|undefined;
   const resize=new ResizeObserver(()=>view.resize());resize.observe(el);
   const tick=(now:number)=>{
    const desired=target.current;
-   if(applied.length>desired.length||applied.some((m,i)=>m!==desired[i])||(animation&&animation.move!==desired[applied.length])){
+   if((previous!==desired&&(applied.length>desired.length||applied.some((m,i)=>m!==desired[i])||(animation&&animation.move!==desired[applied.length])))||(instant.current&&animation)){
     cube.cubies=structuredClone(start.current);applied=[];animation=null;
     for(const m of desired){cube.apply(m);applied.push(m)}
     view.dirty=true;
    }
+   previous=desired;
    if(!animation&&applied.length<desired.length){
     const remaining=desired.length-applied.length;
     // Scrubbing/reduced motion is immediate; live batches animate without affecting judging.
-    if(reduced||remaining>80){for(const m of desired.slice(applied.length)){cube.apply(m);applied.push(m)}view.dirty=true;}
+    if(instant.current||reduced||remaining>80){for(const m of desired.slice(applied.length)){cube.apply(m);applied.push(m)}view.dirty=true;}
     else animation={move:desired[applied.length],since:now};
    }
    view.update(Math.min(50,now-last),reduced);last=now;
