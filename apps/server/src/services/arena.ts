@@ -13,6 +13,7 @@ import { predefinedCatalog } from './catalog.js';
 import type { PacketKind, TraceInput } from '../../../../packages/shared/src/desktop-trace.js';
 import { requiresAutomaticOpponent } from '../../../../packages/shared/src/human-play.js';
 import { apiProfile, automaticProfile, chatProfile, chatProviders, effortKey, fixedEffort } from '../../../../packages/shared/src/chat-profiles.js';
+import { engineProfiles,engineProfile,engineSupports } from '../../../../packages/shared/src/engine-profiles.js';
 import { cleanModelProfile, modelIdentity } from '../../../../packages/shared/src/model.js';
 import { hash, json, timestamp, type Store } from '../db/store.js';
 import { ManualClipboardTransport } from '../transport/index.js';
@@ -48,7 +49,7 @@ type EntrantSnapshot = Participant & { effort?: Effort };
 const publicPlayer = (player: EntrantSnapshot) => ({
   id: player.id, displayName: player.displayName,
   model: player.model, version: player.version, reasoning: player.reasoning, avatar: player.avatar, color: player.color,
-  participantType: player.participantType, effort: player.effort, platform: player.platform,
+  participantType: player.participantType, effort: player.effort, platform: player.platform,engineId:player.engineId,
 });
 const labels: Record<string, string> = {
   FORMAT_ERROR: 'Верните DECISION_ID из пакета, одну строку ACTION с JSON-объектом и при необходимости SAY.',
@@ -133,6 +134,7 @@ export class Arena {
       const previous = key ? this.participant(key) : undefined;
       const base = previous ? fromJson<object>(need(this.store.get<{ data: string }>('SELECT data FROM participants WHERE id=?', key!)).data) : {};
       const patch = z.record(z.string(), z.unknown()).parse(raw);
+      if(Object.hasOwn(patch,'engineId')||(previous?.engineId&&Object.keys(patch).some(k=>k!=='active')))throw new ArenaError(422,'ENGINE_BINDING','Уровень движка фиксирован. Выберите другой профиль.');
       if (patch.participantType === 'human' || previous?.participantType === 'human') throw new ArenaError(422, 'HUMAN_PROFILE', 'Профиль человека создаётся только при игре против ИИ.');
       if (Object.hasOwn(patch, 'chatProfileId') || Object.hasOwn(patch, 'desktopModelId') || Object.hasOwn(patch, 'desktopEffort')) throw new ArenaError(422, 'DESKTOP_BINDING', 'Связь с моделью задаётся импортом Arena Desktop.');
       const binding=chatProfile(previous?.chatProfileId);
@@ -181,6 +183,17 @@ export class Arena {
         }
       }
       return { total: ids.length, created, updated, ids };
+    });
+  }
+  importEngines(profileIds:string[]) {
+    return this.store.transaction(()=>{
+      const known=new Map(this.allParticipants().filter(p=>p.engineId).map(p=>[p.engineId,p]));let created=0;
+      const ids=[...new Set(profileIds)].map(engineId=>{
+        const profile=engineProfiles.find(p=>p.id===engineId);if(!profile)throw new ArenaError(422,'ENGINE_PROFILE','Неизвестный движок.');
+        const old=known.get(engineId);if(old){if(!old.active){const stored=fromJson<object>(need(this.store.get<{data:string}>('SELECT data FROM participants WHERE id=?',old.id)).data);this.writeParticipant(participantSchema.parse({...stored,active:true}),old.id);}return old.id;}
+        const key=this.writeParticipant(participantSchema.parse({displayName:profile.title,model:profile.engine+' L'+profile.level,provider:'Local engine',platform:'Локальный движок',engineId,version:'arena-v1',notes:'Уровень сложности, не калиброванный Elo.'}));
+        this.audit('participant',key,'ENGINE_IMPORTED',{engineId});created++;return key;
+      });return {total:ids.length,created,ids};
     });
   }
   importChatProfiles(profileIds: string[]) {
@@ -385,6 +398,8 @@ export class Arena {
     if(timeControl&&config.fairness.timingMode==='ON')throw new ArenaError(422,'CHESS_CLOCK_CONFLICT','Шахматные часы несовместимы с отдельным ручным таймером ответа.');
     if(timeControl?.mode==='per_move'&&config.fairness.contextMode==='PERSISTENT_CHAT')throw new ArenaError(422,'CHESS_QUALITY_CONTEXT','Режим качества требует снимка восстановления или независимого хода: повтор может открыть новый чат.');
     const people = config.entrants.map(key => this.participant(key));
+    if(people.some(p=>!engineSupports(p,config.game)))throw new ArenaError(422,'ENGINE_GAME','Движок не поддерживает выбранную игру.');
+    if(people.some(p=>p.engineId)&&config.fairness.timingMode==='ON')throw new ArenaError(422,'ENGINE_TIMER','Для локальных движков используйте обычные шахматные часы или отключите операторский таймер.');
     const humans = people.filter(person => person.participantType === 'human');
     if (config.humanSide === undefined ? humans.length !== 0 : humans.length !== 1) {
       throw conflict('Человек может участвовать только в отдельной дуэли против модели.', 'HUMAN_PROFILE');
@@ -473,7 +488,7 @@ export class Arena {
       }));
       return this.createDuel({
         title: (input.name + ' vs ' + opponent.displayName).slice(0, 120), game: input.game,
-        customMatch: true, humanSide: input.side, ...(input.automatic?{humanAutomatic:true}:{}), ...(input.manualRelay&&requiresAutomaticOpponent(input.game)?{humanRelay:true}:{}), format: 'round_robin', bestOf: input.bestOf,
+        customMatch: true, humanSide: input.side, ...(input.automatic||opponent.engineId?{humanAutomatic:true}:{}), ...(input.manualRelay&&requiresAutomaticOpponent(input.game)?{humanRelay:true}:{}), format: 'round_robin', bestOf: input.bestOf,
         entrants: [humanId, opponent.id], gameConfig: input.gameConfig, allowExperimental: true,
         efforts: input.effort ? { [opponent.id]: input.effort } : {},
         fairness: { preset: 'SHOWCASE', timingMode: 'OFF', contextMode: 'RESUME_SNAPSHOT', sideSwap: true },
@@ -1094,17 +1109,26 @@ export class Arena {
       'SELECT prompt,answer FROM api_turns WHERE session_id=? AND actor_id=? AND profile_id=? ORDER BY id',
       sessionId,actor,profileId);
   }
+  engineTurn(matchId:string){
+    const match=this.mrow(matchId),session=need(this.latest(matchId)),decision=need(this.decision(session.id));
+    if(match.status!=='IN_PROGRESS'||session.status!=='IN_PROGRESS'||!isActive(this.trow(match.tournament_id).status))throw conflict('Матч не активен.');
+    const actor=this.entrants(match.tournament_id).find(p=>p.entrantId===decision.actor),profile=engineProfile(actor);
+    if(!profile||profile.game!==session.game_id)throw conflict('Сейчас ход другого участника.','ENGINE_TURN');
+    const state=this.state(session);
+    return {profile,state,decisionId:decision.id,revision:decision.revision,actor:decision.actor,sessionId:session.id,clock:this.chessClocks.read(session.id)};
+  }
   submitHuman(key: string, input: { clientRequestId: string; expectedRevision: number; matchId: string; action: Record<string, unknown> }) {
     const rawResponse = 'DECISION_ID: ' + key + '\n' + 'ACTION: ' + JSON.stringify(input.action);
     if (Buffer.byteLength(rawResponse) > 131072) throw new ArenaError(422, 'SCHEMA_ERROR', 'Слишком большое действие.');
     return this.submit(key, { clientRequestId: input.clientRequestId, expectedRevision: input.expectedRevision, matchId: input.matchId, rawResponse }, { human: true });
   }
   submit(key: string, input: { clientRequestId: string; rawResponse: string; expectedRevision: number; actor?: string; matchId?: string;
-    sourceConfirmed?: boolean; chatUsed?: string }, origin?: ({ modelId: string; chatId: string } | { profileId:string; apiModel:string; prompt:string } | { human: true }) &
+    sourceConfirmed?: boolean; chatUsed?: string }, origin?: ({ modelId: string; chatId: string } | { profileId:string; apiModel:string; prompt:string } | { human: true } | { engineId:string }) &
       { sentKind?: PacketKind; sentHash?: string; onTiming?: (event: TraceInput)=>void }) {
     const desktop=origin && 'modelId' in origin ? origin : undefined;
     const external=origin && 'profileId' in origin ? origin : undefined;
     const human = origin && 'human' in origin;
+    const local=origin&&'engineId' in origin?origin:undefined;
     return this.store.transaction(() => {
       const decision = need(this.store.get<DRow>('SELECT * FROM decisions WHERE id=?', key));
       const session = this.srow(decision.session_id);
@@ -1113,6 +1137,7 @@ export class Arena {
       if (input.matchId && input.matchId !== match.id) throw conflict('Ответ привязан к другому матчу.', 'STALE_DECISION');
       if (input.actor && input.actor !== decision.actor) throw conflict('Ответ привязан к другой стороне.', 'WRONG_ACTOR');
       const actor = this.entrants(match.tournament_id).find(player => player.entrantId === decision.actor)!;
+      if(actor.engineId!==local?.engineId)throw conflict('Ходы локального движка принимаются только от самого движка.','ENGINE_BINDING');
       if ((actor.participantType === 'human') !== Boolean(human)) throw conflict('Действие отправлено не за своего игрока.', 'WRONG_ACTOR');
       const prior = this.store.get<{ decision_id: string; outcome: string; raw: string }>(
         'SELECT decision_id,outcome,raw FROM response_attempts WHERE request_id=?', input.clientRequestId);
@@ -1140,7 +1165,8 @@ export class Arena {
       const chatUsed = desktop ? 'Arena Desktop / ' + desktop.chatId : external ? actor.platform : input.chatUsed?.trim() || actor.chatUrl || null;
       const sourceConfirmed = !origin && input.sourceConfirmed === true;
       const source = { decisionId: decision.id, echoedId, assignedEntrantId: decision.actor, assignedParticipantId: actor.id,
-        chatUsed, sourceConfirmed, protocolVersion, transport: human ? 'human' : desktop ? 'arena_desktop' : external ? 'official_chat_api' : 'manual',
+        chatUsed, sourceConfirmed, protocolVersion, transport: human ? 'human' : local?'local_engine':desktop ? 'arena_desktop' : external ? 'official_chat_api' : 'manual',
+        ...(local?{engineId:local.engineId}:{}),
         ...(desktop ? { desktopModelId: desktop.modelId, desktopChatId: desktop.chatId, sentPacket: desktop.sentKind, sentPacketSha256: desktop.sentHash } : {}),
         ...(external ? { chatProfileId:external.profileId,apiModel:external.apiModel,effort:actor.effort,sentPacket:external.sentKind,sentPacketSha256:external.sentHash } : {}) };
       const ignore = (code: string) => {
@@ -1273,7 +1299,7 @@ export class Arena {
     const players = this.entrants(match.tournament_id);
     const left = players.find(p => p.entrantId === match.a)!;
     const right = players.find(p => p.entrantId === match.b)!;
-    if (left.demo || right.demo || [left, right].some(player => player.participantType && player.participantType !== 'fixed_model')) return;
+    if (left.demo || right.demo || left.engineId || right.engineId || [left, right].some(player => player.participantType && player.participantType !== 'fixed_model')) return;
     const mode = ratingMode(config);
     const ruleset = games[config.game].rulesetVersion;
     const variant=(player:EntrantSnapshot)=>effortKey(player.effort??fixedEffort(player)??autoEffort);

@@ -72,7 +72,7 @@ export class Stockfish {
         if(error) fail(error); else success(lines);
       };
       this.waiter={stop,accept:line=>{
-        if(collect && lines.length<256 && line.length<2048) lines.push(line);
+        if(collect && line.length<2048){if(lines.length>=256&&end.test(line))lines.shift();if(lines.length<256)lines.push(line);}
         if(end.test(line)) stop();
       }};
       child.stdin.write(commands.join('\n')+'\n', error=>{ if(error && this.waiter?.stop===stop) stop(error); });
@@ -102,6 +102,18 @@ export class Stockfish {
     await this.read(['setoption name UCI_ShowWDL value true','setoption name MultiPV value 1',
       'setoption name Threads value '+stockfishLimits.threads,'setoption name Hash value '+stockfishLimits.hashMiB,
       'isready'],/^readyok$/,1600);
+  }
+  async choose(input:AnalysisInput,skill:number,ms:number,signal:AbortSignal){
+    const command=stockfishCommand(input);
+    if(!command||!this.binary)throw new Error('Stockfish unavailable');
+    signal.throwIfAborted();const abort=()=>this.close();signal.addEventListener('abort',abort,{once:true});
+    try{
+      await this.open();signal.throwIfAborted();
+      await this.read(['ucinewgame','setoption name UCI_LimitStrength value false','setoption name Skill Level value '+Math.max(0,Math.min(20,Math.trunc(skill))),'isready'],/^readyok$/,1600);
+      const lines=await this.read([command,'go movetime '+Math.max(1,Math.trunc(ms))],/^bestmove\\s/,ms+2000,true);
+      signal.throwIfAborted();const best=lines.findLast(line=>line.startsWith('bestmove '))?.split(' ')[1];
+      if(!best||!movePattern.test(best))throw new Error('Invalid bestmove');return best;
+    }finally{signal.removeEventListener('abort',abort);this.close();}
   }
   async analyze(input:AnalysisInput) {
     const command=stockfishCommand(input);

@@ -106,6 +106,9 @@ export function createServer(options: { store?: Store; logging?: boolean; static
   app.get(prefix + '/desktop', desktopState);
   app.get(prefix + '/chat-profiles', () => ({profiles:chatProfiles.map(({id,provider,channel,model,effort,platform,chatUrl})=>({id,provider,channel,model,effort,platform,chatUrl})),
     configuredApi:autoplay.apiProviders()}));
+  app.post(prefix+'/participants/engines',request=>{
+    const {ids}=z.strictObject({ids:z.array(z.string().max(80)).min(1).max(16)}).parse(request.body);return arena.importEngines(ids);
+  });
   app.post(prefix + '/participants/chat-profiles',request=>{
     const {ids}=z.strictObject({ids:z.array(z.string().min(1).max(160)).min(1).max(32)}).parse(request.body);
     return arena.importChatProfiles(ids);

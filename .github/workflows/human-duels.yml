@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, feature/chess-time-controls, fix/chess-latency-and-history]
+    branches: [main, feature/chess-time-controls, fix/chess-latency-and-history, feature/engines-cube-arena]
 permissions:
   contents: read
 concurrency:

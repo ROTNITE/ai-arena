@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
+import { engineProfile } from '../../../../packages/shared/src/engine-profiles.js';
+import { runEngineTurn } from './engine-player.js';
 import { apiProfile, effortKey, type ChatProfile } from '../../../../packages/shared/src/chat-profiles.js';
 import { ChatApis } from '../transport/chat-api.js';
 import { automaticTurnLimit } from '../../../../packages/core/src/chess-clock.js';
@@ -46,7 +48,7 @@ export class Autoplay {
   private readonly listeners = new Set<(state: DesktopRun | null) => void>();
   constructor(private readonly arena: Arena, private readonly desktop: Client | undefined,
     private readonly onSubmit: (decisionId: string) => void = () => {}, private readonly saveTrace: (trace:DesktopTrace)=>void=()=>{}, private readonly apis=new ChatApis()) {}
-  get enabled() { return this.desktopEnabled||this.apis.configured().length>0; }
+  get enabled() { return this.desktopEnabled||this.apis.configured().length>0||this.arena.participants().some(p=>p.active&&p.engineId); }
   get desktopEnabled() { return Boolean(this.desktop); }
   apiProviders() {return this.apis.configured();}
   status(matchId?:string) { return matchId?this.states.get(matchId)??null:this.last; }
@@ -94,7 +96,7 @@ export class Autoplay {
     if (!allowed.has(match.status) || match.tournament.status !== 'ACTIVE' || match.session?.status === 'QUARANTINED' || match.incidentPending) {
       throw new ArenaError(409, 'DESKTOP_MATCH', 'Автоигра доступна только в активном турнире, в незавершённом матче без инцидента.');
     }
-    if (match.participants.length !== 2 || match.participants.some(person => person.participantType !== 'human' && !person.desktopModelId && !apiProfile(person))) {
+    if (match.participants.length !== 2 || match.participants.some(person => person.participantType !== 'human' && !person.desktopModelId && !apiProfile(person) && !engineProfile(person))) {
       throw new ArenaError(422, 'AUTO_MODELS', 'Для автоигры каждый ИИ должен иметь профиль API или Arena Desktop. Веб-профили используют ручной ввод.');
     }
     if (match.tournament.fairness.timingMode === 'ON') {
@@ -261,6 +263,13 @@ export class Autoplay {
         const turnSignal=turnController?AbortSignal.any([signal,turnController.signal]):signal;
         try {
         const signal=turnSignal;
+        if(engineProfile(player)){
+          this.update(job,{phase:'thinking',model:player.displayName,message:undefined,revision:decision.revision});
+          await runEngineTurn(this.arena,key,signal);
+          try{this.onSubmit(decision.id);}catch{/* backup is separate */}
+          match=this.arena.match(key,false);this.update(job,{boardTick:job.state.boardTick+1});
+          await wait(150,undefined,{signal});continue;
+        }
         const profile=apiProfile(player);
         if(profile) {
           if(!player.effort||effortKey(player.effort)!==effortKey(profile.effort))
